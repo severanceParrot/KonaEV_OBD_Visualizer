@@ -8,7 +8,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Version 0.32 was sent to Google for review on 2 December 2026, so the link may show "not found" until it is approved. You can also build it yourself with the steps below.
+**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). The current release is 0.33 (version code 56): it stops phantom charges being logged from a bogus 0 % battery reading when the adapter connects, and lets you delete a wrong charge. It replaces 0.32 (the redesigned dashboard designer). 0.33 is waiting for Google's review on both production and open testing, so the link may show "not found" until it is approved. You can also build it yourself with the steps below.
 
 ## Screenshots
 
