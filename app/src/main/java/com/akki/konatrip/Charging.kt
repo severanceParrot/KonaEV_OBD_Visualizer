@@ -66,13 +66,13 @@ data class ChargeSession(
 fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
     var editing by remember { mutableStateOf<ChargeSession?>(null) }
     var open by remember { mutableStateOf<ChargeSession?>(null) }
-    editing?.let { e -> EditCharge(e, { editing = null }, delete = { onDelete(e); open = null; editing = null }) { onEdit(it); open = it; editing = null } }
+    editing?.let { e -> EditCharge(e, { editing = null }) { onEdit(it); open = it; editing = null } }
     androidx.activity.compose.BackHandler(open != null) { open = null }
     open?.let { o ->
         // follow the live session as it grows; a merged or edited one is found by its start
         val cur = sessions.firstOrNull { it.start == o.start } ?: sessions.firstOrNull { o.start in it.start..it.end } ?: o
         val liveNow = charging && cur == sessions.firstOrNull()
-        ChargeDetail(cur, per100, liveNow, back = { open = null }, edit = { editing = cur })
+        ChargeDetail(cur, per100, liveNow, back = { open = null }, edit = { editing = cur }, delete = { onDelete(cur); open = null })
         return
     }
     val month = sessions.filter { it.end > System.currentTimeMillis() - 30 * 86_400_000L }
@@ -208,7 +208,8 @@ object ChargeLog {
             val v = l.split(","); if (v.size < 7) return@mapNotNull null
             runCatching { ChargeSession(v[0].toLong(), v[1].toLong(), v[2].toDouble(), v[3].toDouble(), v[4].toDouble(), v[5].toDoubleOrNull(), v[6] == "1",
                 v.getOrNull(7)?.toDoubleOrNull(), v.getOrNull(8)?.takeIf { it.isNotBlank() }) }.getOrNull()
-        }.sortedBy { it.end }
+        }.filter { it.live || plausible(it.socFrom, it.socTo, it.start, it.end) } // phantoms logged before 0.33 from a bogus 0 % reading
+            .sortedBy { it.end }
             // 0.21 saved one plug-in as several pieces when the phone came and went
             .fold(mutableListOf<ChargeSession>()) { acc, x -> acc.apply { if (isNotEmpty() && sameCharge(last(), x)) add(merge(removeAt(lastIndex), x)) else add(x) } }
             .reversed()
@@ -298,8 +299,7 @@ object ChargeLog {
 
 /** Price paid and where, for a charge at a public charger. */
 @Composable
-private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, delete: () -> Unit, save: (ChargeSession) -> Unit) {
-    var sure by remember { mutableStateOf(false) }
+private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSession) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var perKwh by remember { mutableStateOf(false) } // enter the charger's rate instead of the total
     var price by remember { mutableStateOf(s.price?.let { f(it, 0) } ?: "") }
@@ -320,9 +320,6 @@ private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, delete: () -> Unit
                 if (perKwh && total != null) Text("= ₹${total.roundToInt()} for ${f(s.kwh, 1)} kWh", color = Dim, fontSize = 13.sp)
                 if (!s.dc) TextButton({ perKwh = true; price = f(Prefs.tariff(ctx), 1) }) { Text("Home rate · ₹${f(Prefs.tariff(ctx), 1)} per kWh", color = Ink) }
                 OutlinedTextField(place, { place = it.take(40) }, label = { Text("Where (optional)") }, singleLine = true)
-                TextButton({ if (sure) delete() else sure = true }) {
-                    Text(if (sure) "Tap again to delete this charge" else "Not a charge? Delete it", color = if (sure) Red else Dim)
-                }
             }
         },
         confirmButton = { TextButton({ save(s.copy(price = total, place = place.trim().ifEmpty { null })) }) { Text("Save", color = Ink) } },
@@ -336,7 +333,8 @@ private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, delete: () -> Unit
  * readings; they get the totals and a note, and the curves break where readings are missing.
  */
 @Composable
-internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, back: () -> Unit, edit: () -> Unit) {
+internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, back: () -> Unit, edit: () -> Unit, delete: () -> Unit = {}) {
+    var sure by remember(s.start) { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val rd = remember(s.start, s.end) { ChargeLog.readings(ctx, s) }
     val min = (s.end - s.start) / 60_000.0
@@ -353,7 +351,10 @@ internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, ba
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹ Charging", color = Ink, fontSize = 16.sp) }
             Spacer(Modifier.weight(1f))
-            if (!liveNow) TextButton(onClick = edit) { Text(if (s.price == null) "Add price" else "Edit price", color = Ink, fontSize = 16.sp) }
+            if (!liveNow) {
+                TextButton(onClick = { if (sure) delete() else sure = true }) { Text(if (sure) "Tap again to delete" else "Delete", color = if (sure) Red else Dim, fontSize = 16.sp) }
+                if (!sure) TextButton(onClick = edit) { Text(if (s.price == null) "Add price" else "Edit price", color = Ink, fontSize = 16.sp) }
+            }
         }
         Header("${dayLabel(s.end)} · ${kindLabel(s)}",
             if (s.live) "${hm(s.start)} – ${hm(s.end)} · ${durFmt(min)}" + if (liveNow) " · charging now" else ""
