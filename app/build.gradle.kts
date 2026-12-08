@@ -17,8 +17,8 @@ android {
         applicationId = "com.akki.konatrip"
         minSdk = 31
         targetSdk = 36
-        versionCode = 56
-        versionName = "0.33"
+        versionCode = 57
+        versionName = "0.34"
         ndk { abiFilters += "arm64-v8a" } // all recent Android phones; keeps the APK small
     }
     signingConfigs {
