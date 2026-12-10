@@ -65,7 +65,7 @@ class DashTest {
 
     @Test fun stretchesAreSeparate() {
         val trip = TripSummary(1, 0, 30 * 60_000L, 20.0, 3.0, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.0, 90)
-        val tally = RangeArt.Tally("x", 66.0, 20.0, 8.0, 13.3, 1.0, 100.0, at = 0L, full = true)
+        val tally = Tally("x", 66.0, 20.0, 8.0, 13.3, 1.0, 100.0, at = 0L, full = true)
         val s = Snap(CarData(), LiveState(), listOf(trip, trip.copy(id = 2, start = 3_600_000L, end = 3_600_000L + 3_600_000L, km = 40.0)), tally)
         fun r(id: String) = Widgets.get(id)!!.read(s)
         assertEquals("40", r("last.speed").value)
@@ -86,7 +86,7 @@ class DashTest {
     @Test fun readings() {
         val car = CarData(socDisplay = 50.0, soh = 100.0, outdoorC = 31.0, indoorC = 24.4, battMinC = 22, battMaxC = 26,
             tyres = listOf(36.0 to 30, 36.0 to 31, 29.0 to 30, 35.0 to 30))
-        val tally = RangeArt.Tally("SINCE FULL CHARGE", 120.0, 40.0, 16.0, 13.3, 2.0, 0.0, at = 1_000L, full = true)
+        val tally = Tally("SINCE FULL CHARGE", 120.0, 40.0, 16.0, 13.3, 2.0, 0.0, at = 1_000L, full = true)
         val s = Snap(car, LiveState(), emptyList(), tally, now = 1_000L + 26 * 3_600_000L + 5 * 60_000L)
         fun r(id: String) = Widgets.get(id)!!.read(s)
         assertEquals("24°", r("cabin").value)
@@ -96,5 +96,14 @@ class DashTest {
         assertEquals("40", r("full.used").value)
         assertTrue(r("tyre2").warn)
         assertEquals("36 36 · 29 35", r("tyres").value)
+    }
+
+    @Test fun carPagesAreTextRows() {
+        val trip = TripSummary(1, 0, 30 * 60_000L, 20.0, 3.0, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.0, 90)
+        val s = Snap(CarData(socDisplay = 50.0, soh = 100.0), LiveState(), listOf(trip), null)
+        Dash.CAR_DEFAULT.forEach { p -> assertTrue(p.name, p.rows(s).size in 4..6) }
+        assertEquals(CarRow("50 %", "Battery level"), CarPage("p.car").rows(s)[1])
+        assertEquals("last.km", CarPage("p.trip").ids(s)[0]) // parked: the last trip
+        assertEquals(CarRow("20.0 km", "Distance · Last trip · " + agoFmt(trip.end)), CarPage("p.trip").rows(s)[0])
     }
 }

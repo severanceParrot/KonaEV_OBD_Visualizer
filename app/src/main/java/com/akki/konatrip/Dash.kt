@@ -4,7 +4,7 @@ import android.content.Context
 import kotlin.math.roundToInt
 
 /** Everything a dashboard reads from: the car (live, or last known), trips and the run since the last full charge. */
-class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, val tally: RangeArt.Tally?,
+class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, val tally: Tally?,
            val now: Long = System.currentTimeMillis(), val tariff: Double = 8.0) {
     val soc get() = car.socDisplay ?: car.socBms
     val per100 = recentPer100(listOfNotNull(live.trip?.takeIf { live.recording }) + trips) // same as range everywhere
@@ -25,7 +25,7 @@ class Span(val km: Double, val minutes: Double, val kwh: Double, val per100: Dou
     companion object {
         fun of(t: TripSummary, tariff: Double) = Span(t.km, t.minutes, t.kwh, t.per100, t.regenKwh,
             (t.socStart - t.socEnd).takeIf { !it.isNaN() }?.coerceAtLeast(0.0) ?: 0.0, t.kwh * tariff * 1.1, t.maxKmh, t.score)
-        fun of(t: RangeArt.Tally, trips: List<TripSummary>) =
+        fun of(t: Tally, trips: List<TripSummary>) =
             Span(t.km, trips.sumOf { it.minutes }, t.kwh, t.per100, t.regenKwh, t.pctUsed, t.rupees, trips.maxOfOrNull { it.maxKmh }, trips = trips.size)
     }
 }
@@ -200,6 +200,8 @@ object Dash {
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */
     const val MAX_TILES = 6
+    /** Android Auto shows at most 4 tabs. */
+    const val MAX_PAGES = 4
 
     fun encodePhone(ids: List<String>) = ids.joinToString(",")
     fun decodePhone(s: String?) = s?.split(',')?.map { placed(Widgets.alias(id(it)), place(it)) }?.filter { Widgets.get(id(it)) != null }

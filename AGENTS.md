@@ -30,7 +30,7 @@ The app is set up for the **India 39.2 kWh** Kona Electric (90 cells, ₹, km, p
    ./gradlew installSideDebug
    ```
    (`gradlew.bat` on Windows.) The package is `com.akki.konatrip`.
-3. Optional check: `./gradlew testSideDebugUnitTest --tests '*ParseTest*' --tests '*ChargeTest*' --tests '*ScoreTest*' --tests '*TrimTest*'`. Skip the Robolectric screenshot tests (`ScreensTest`, `CarArtTest`). They are slow and can hang.
+3. Optional check: `./gradlew testSideDebugUnitTest --tests '*ParseTest*' --tests '*ChargeTest*' --tests '*ScoreTest*' --tests '*TrimTest*'`. Skip the Robolectric screenshot tests (`ScreensTest`). It is slow and can hang.
 
 ## Step 3: First run (the owner does this on the phone)
 Walk them through it:
@@ -69,7 +69,7 @@ Android Auto hides sideloaded apps of this kind, even with its "Unknown sources"
    - If asked, add the **Android Auto** form factor (Advanced settings → Form factors).
    - Open the tester **opt-in link** on the phone, accept, and install from the Play Store. The first time can take up to an hour.
 5. If the sideloaded build is installed, move the data: **Back up trips** in the old app, install the Play app, **Restore** in the new one, then uninstall the old one.
-6. In the car, open **Kona Trips** from the Android Auto launcher.
+6. In the car, open **Kona Trips** from the Android Auto launcher (needs car app API 6 or later, which current Android Auto has).
 
 **Updating later:** raise `versionCode` and `versionName` in `app/build.gradle.kts` (and the version text in the Setup footer in `MainActivity.kt`), run `./gradlew bundlePlayRelease`, and the owner uploads a new internal testing release.
 

@@ -71,8 +71,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Car screen shapes the preview can show: the full head unit screen and the two split screen cards. */
-private val SHAPES = listOf("Full" to 1280f / 620f, "Split ⅔" to 1.25f, "Split ⅓" to 0.8f)
-
 /**
  * The dashboard designer. A live preview stays pinned on top; under it, what's on the dashboard now (drag ≡ to
  * reorder, drag past the end or tap ✕ to remove), then everything you can add, as cards showing what each one
@@ -85,14 +83,11 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
     var phone by remember { mutableStateOf(Dash.phone(ctx)) }
     var pages by remember { mutableStateOf(Dash.car(ctx)) }
     var sel by rememberSaveable { mutableIntStateOf(0) }
-    var shape by rememberSaveable { mutableIntStateOf(0) }
-    var night by rememberSaveable { mutableStateOf(true) }
     var reset by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("All") }
     val trips = remember { TripStore.list(ctx) }
-    val tally by produceState<RangeArt.Tally?>(null) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
+    val tally by produceState<Tally?>(null) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
     val snap = Snap(car, live, trips, tally, tariff = Prefs.tariff(ctx))
-    val painter = remember { CarPainter(ctx.assets) }
     fun savePhone(l: List<String>) { phone = l; Dash.setPhone(ctx, l) }
     fun savePages(l: List<CarPage>) { pages = l; Dash.setCar(ctx, l); sel = sel.coerceIn(0, l.size - 1) }
     BackHandler { back() }
@@ -117,18 +112,9 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                 }
                 Text("Live preview · scroll it", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             } else {
-                val w = when (shape) { 0 -> 1f; 1 -> 0.62f; else -> 0.42f }
-                Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                    CarPreview(painter, pages, sel, snap, SHAPES[shape].second,
-                        Modifier.fillMaxWidth(w).clip(RoundedCornerShape(10.dp)).border(BorderStroke(1.dp, Edge), RoundedCornerShape(10.dp)), night) { sel = (sel + it).mod(pages.size) }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${pages.getOrNull(sel)?.name ?: ""} · ${sel + 1}/${pages.size}", color = Dim, fontSize = 12.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Segmented(SHAPES.map { it.first }, shape, small = true) { shape = it }
-                    Spacer(Modifier.width(6.dp))
-                    Segmented(listOf("☾", "☀"), if (night) 0 else 1, small = true) { night = it == 0 }
-                }
+                CarPreview(pages, sel, snap, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, Edge), RoundedCornerShape(10.dp))) { sel = it }
+                Text("Tap a tab · Android Auto draws it in its own style", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
@@ -168,18 +154,18 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                     }
                 }
             } else {
-                SectionTitle("Pages", "Swipe between these in the car. Tap one to edit it, drag ≡ to reorder.")
+                SectionTitle("Pages", "Tabs in the car, up to ${Dash.MAX_PAGES}. Tap one to edit it, drag ≡ to reorder.")
                 val pageKey = { p: CarPage -> p.builtin ?: "c${System.identityHashCode(p)}" }
                 DragList(pages, pageKey, onMove = { a, b -> val s = pages[sel]; savePages(pages.move(a, b)); sel = pages.indexOf(s) },
                     onRemove = { p -> if (pages.size > 1) savePages(pages - p) }) { p, state, handle ->
                     val i = pages.indexOf(p)
                     ItemCard(p.name, if (p.builtin != null) "Built in" else "${p.tiles.size} of ${Dash.MAX_TILES} readings", state, handle,
                         selected = i == sel, onClick = { sel = i }, remove = if (pages.size > 1) { { savePages(pages - p) } } else null) {
-                        CarThumb(painter, p, snap, Modifier.width(104.dp))
+                        CarThumb(p, snap, Modifier.width(104.dp))
                     }
                 }
                 pages.getOrNull(sel)?.takeIf { it.builtin == null }?.let { pg ->
-                    SectionTitle("Readings on this page", "Up to ${Dash.MAX_TILES}, so they stay readable on the 7 inch screen.")
+                    SectionTitle("Readings on this page", "Up to ${Dash.MAX_TILES}. Android Auto may show fewer while driving.")
                     OutlinedTextField(pg.title, { v -> savePages(pages.replace(sel, pg.copy(title = v.take(24)))) }, label = { Text("Page title") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Ink, unfocusedBorderColor = Edge, focusedLabelColor = Ink))
                     if (pg.tiles.isEmpty()) Note("No readings yet. Add some below.")
@@ -187,7 +173,7 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                         onRemove = { id -> savePages(pages.replace(sel, pg.copy(tiles = pg.tiles - id))) }) { id, state, handle ->
                         val w = Widgets.get(id) ?: return@DragList
                         ItemCard(w.name, w.group, state, handle, remove = { savePages(pages.replace(sel, pg.copy(tiles = pg.tiles - id))) }) {
-                            CarTileThumb(painter, w, snap, Modifier.width(104.dp))
+                            CarTileThumb(w, snap, Modifier.width(104.dp))
                         }
                     }
                     if (pg.tiles.size < Dash.MAX_TILES) {
@@ -198,7 +184,7 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     row.forEach { w -> AddCard(w.label, Modifier.weight(1f).testTag("add:${w.id}"), {
                                         savePages(pages.replace(sel, pg.copy(tiles = pg.tiles + w.id))) }) {
-                                        CarTileThumb(painter, w, snap, Modifier.fillMaxWidth())
+                                        CarTileThumb(w, snap, Modifier.fillMaxWidth())
                                     } }
                                     if (row.size == 1) Spacer(Modifier.weight(1f))
                                 }
@@ -206,13 +192,13 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                         }
                     }
                 }
-                SectionTitle("Add a page", "Your own page of readings, or a built-in page you removed.")
+                if (pages.size < Dash.MAX_PAGES) SectionTitle("Add a page", "Your own page of readings, or a built-in page you removed.")
                 val adds = listOf(CarPage(title = "My page", tiles = listOf("outside", "cabin", "batt"))) +
                     Dash.BUILTIN.keys.filter { k -> pages.none { it.builtin == k } }.map { CarPage(it) }
-                adds.chunked(2).forEach { row ->
+                if (pages.size < Dash.MAX_PAGES) adds.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { p -> AddCard(if (p.builtin == null) "Your own page" else p.name, Modifier.weight(1f), {
-                            savePages(pages + p); sel = pages.size - 1 }) { CarThumb(painter, p, snap, Modifier.fillMaxWidth()) } }
+                            savePages(pages + p); sel = pages.size - 1 }) { CarThumb(p, snap, Modifier.fillMaxWidth()) } }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -367,45 +353,39 @@ private fun WidgetThumb(w: Widget, snap: Snap, trips: List<TripSummary>, modifie
     if (w.big) Scaled(412.dp, modifier.padding(4.dp)) { Column(Modifier.background(Bg)) { DashRow(Dash.Line(full = w.id), snap, trips, still = true) } }
     else Scaled(176.dp, modifier.padding(4.dp)) { WidgetCell(w, snap, false, still = true) }
 
-/** A car screen page, drawn still by the car's own painter. */
+/** A car screen page as Android Auto lists it: value over label, still. */
 @Composable
-private fun CarThumb(painter: CarPainter, page: CarPage, snap: Snap, modifier: Modifier) = Canvas(modifier.aspectRatio(1280f / 620f)) {
-    val r = android.graphics.Rect(0, 0, size.width.toInt(), size.height.toInt())
-    painter.dark = true
-    drawIntoCanvas { painter.paint(it.nativeCanvas, r, false, page, 99f, 99f, 0f, false, CarFrame.of(snap, 0.67)) }
+private fun CarRows(rows: List<CarRow>, modifier: Modifier = Modifier) = Column(modifier) {
+    rows.take(6).forEach { r ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
+            Text(r.value, color = Ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(r.label, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
+
+@Composable
+private fun CarThumb(page: CarPage, snap: Snap, modifier: Modifier) =
+    Scaled(300.dp, modifier.aspectRatio(1.4f).background(Bg).padding(4.dp)) { CarRows(page.rows(snap).take(4)) }
 
 /** One reading as it looks on the car screen. */
 @Composable
-private fun CarTileThumb(painter: CarPainter, w: Widget, snap: Snap, modifier: Modifier) = Canvas(modifier.aspectRatio(1.7f)) {
-    val r = android.graphics.Rect(0, 0, size.width.toInt(), size.height.toInt())
-    painter.dark = true
-    drawIntoCanvas { painter.paint(it.nativeCanvas, r, false, CarPage(title = " ", tiles = listOf(w.id)), 99f, 99f, 0f, false, CarFrame.of(snap, 0.67)) }
-}
+private fun CarTileThumb(w: Widget, snap: Snap, modifier: Modifier) =
+    Scaled(220.dp, modifier.aspectRatio(2.4f).background(Bg).padding(4.dp)) { CarRows(CarPage(title = " ", tiles = listOf(w.id)).rows(snap)) }
 
-/**
- * Car screen page [index] of [pages], drawn by [CarPainter] exactly as the car would, at [aspect] (width / height).
- * Animates in for a few seconds after each change, then stays still. Swipe sideways to move ([onSwipe] ±1).
- */
+/** The car screen: the pages as tabs along the top (tap to switch, [onPick]), the open one's rows below. */
 @Composable
-fun CarPreview(painter: CarPainter, pages: List<CarPage>, index: Int, snap: Snap, aspect: Float, modifier: Modifier, night: Boolean, onSwipe: (Int) -> Unit) {
-    var t by remember { mutableFloatStateOf(0f) }
-    val page = pages.getOrNull(index.coerceIn(0, pages.size - 1)) ?: return
-    LaunchedEffect(index, page, aspect, night) {
-        val t0 = withFrameMillis { it }
-        do { withFrameMillis { t = (it - t0) / 1000f } } while (t < 3.5f) // then still, like the car once a page has settled
-    }
-    var dx by remember { mutableFloatStateOf(0f) }
-    Canvas(modifier.aspectRatio(aspect).background(if (night) Bg else Color.White).pointerInput(pages.size) {
-        detectHorizontalDragGestures(onDragEnd = { if (abs(dx) > size.width * 0.12f) onSwipe(if (dx < 0) 1 else -1); dx = 0f }) { _, d -> dx += d }
-    }) {
-        painter.dark = night
-        val r = android.graphics.Rect(0, 0, size.width.toInt(), size.height.toInt())
-        val compact = r.width() < r.height() * COMPACT_ASPECT
-        val area = if (compact) r else fitPage(r)
-        drawIntoCanvas { c ->
-            painter.paint(c.nativeCanvas, area, compact, page, t, t, if (night) 1f else 0f, night, CarFrame.of(snap, 0.67))
-            if (pages.size > 1) pageDots(c.nativeCanvas, area, index.toFloat(), pages.size, night)
-        }
+fun CarPreview(pages: List<CarPage>, index: Int, snap: Snap, modifier: Modifier, onPick: (Int) -> Unit) {
+    val shown = pages.take(Dash.MAX_PAGES)
+    val page = shown.getOrNull(index.coerceIn(0, shown.size - 1)) ?: return
+    Column(modifier.background(Bg)) {
+        if (shown.size > 1) Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            shown.forEachIndexed { i, p ->
+                Text(p.name, color = if (p == page) Bg else Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (p == page) Ink else Bg)
+                        .clickable { onPick(i) }.padding(horizontal = 8.dp, vertical = 5.dp))
+            }
+        } else Text(page.name, color = Ink, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
+        CarRows(page.rows(snap), Modifier.verticalScroll(rememberScrollState()))
     }
 }
