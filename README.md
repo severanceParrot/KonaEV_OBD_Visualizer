@@ -8,7 +8,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
+**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.37 (code 60) makes those rows say what the readings mean; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
 
@@ -28,7 +28,14 @@ All data stays on the phone. There is no account, server or analytics.
 
 **Android Auto**
 
-The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. While charging, the first tab shows the charge. Before the car has been read once, it shows a short setup message instead. Needs Android Auto with car app API 6 or later.
+The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. The built-in tabs interpret the readings rather than list them:
+- **Car:** battery %, range and how far before 20 %, the extra range at a steady 80 vs 100 km/h, what climate and electronics cost per hour standing, outside and cabin temperature.
+- **Trip:** this (or the last) trip, how it compares with your usual and the likeliest reason (speed, hard driving, climbing, slow traffic), regen as km, and the battery % you'd be back with on the same drive home.
+- **Since full charge:** km and % used, average against your usual, when you'll next need to charge at your pace, and the cost.
+- **Tyres and temps:** "All tyres OK" or the tyre that's low, battery temperature with what it means, cell balance. For the first 2 minutes after the car starts it shows "Settling", because the sensors read oddly until then.
+- **Charging** (the first tab while plugged in): power, time to 80 % (DC) or full (AC), range added, cost so far.
+
+Your own pages list their readings as chosen in the designer. Before the car has been read once, it shows a short setup message instead. Needs Android Auto with car app API 6 or later.
 
 ---
 
@@ -138,7 +145,15 @@ None of the range figures are read from the car. The Kona's own range estimate i
 
 Example: 88% × 39.2 kWh × 96% health = 33.1 kWh, at 12.8 kWh/100 km = 259 km.
 
-**4. Where the trip's energy went (trip detail)**
+**4. Range at steady speed (Android Auto car tab)**
+
+`kWh/100 km at speed v = 6.5 + 0.000972 × v² + (climate and electronics kW × 100 ÷ v)`
+
+- **6.5 kWh/100 km** is tyres and drivetrain at a steady speed. It's a guess (`Insights.ROLL` in `CarApp.kt`) to be fitted against real highway logs.
+- **0.000972 × v²** is air drag: ½ × 1.2 kg/m³ air × 0.68 m² drag area, at 90% drivetrain efficiency.
+- **Climate and electronics kW** is what the car drew while standing still on your trips since the last charge. Until it's measured, the app uses 0.67 kW.
+
+**5. Where the trip's energy went (trip detail)**
 
 The head unit shows a Driving / Climate / Electronics / Battery care split, but the car doesn't share it over OBD. The trip page estimates two parts instead. **Climate + electronics** = the power the car drew while stopped on that trip, multiplied by the whole trip time. **Driving** is the rest. It appears once a trip has at least a minute of standing still.
 
