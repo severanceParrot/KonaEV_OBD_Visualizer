@@ -10,9 +10,11 @@ import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
+import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Tab
 import androidx.car.app.model.TabContents
@@ -27,7 +29,10 @@ import kotlin.math.roundToInt
 
 /** Android Auto entry. An IOT category app: it shows the car's state as still text, in Android Auto's own templates. */
 class KonaCarService : CarAppService() {
-    override fun createHostValidator() = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+    // Only Google's Android Auto / Automotive hosts, except in debug builds (the desktop head unit)
+    override fun createHostValidator() =
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        else HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
     override fun onCreateSession() = object : Session() {
         override fun onCreateScreen(intent: Intent): Screen = CarScreen(carContext)
     }
@@ -36,13 +41,15 @@ class KonaCarService : CarAppService() {
 /**
  * Your car pages (from the phone's dashboard designer) as tabs of plain rows, value first. No drawing and no motion:
  * Play's Android Auto review allows a custom drawn screen only for turn-by-turn navigation apps, and no animation at all.
- * While the car charges, a single charging list replaces the tabs.
+ * While the car charges, the first tab becomes the charging list (same template, so it never uses up Android Auto's
+ * five-template limit). Before the car has ever been read, a message says to set up the adapter on the phone when parked.
  */
 class CarScreen(c: CarContext) : Screen(c) {
     private var tab = Prefs.aaPage(c)
     @Volatile private var tally: Tally? = null
     private var tallyAt = 0L
     private var shown = "" // what the car shows now; refresh only when it changes
+    private var charging = false
     private val loop = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() { if (content().toString() != shown) invalidate(); loop.postDelayed(this, 3_000) }
@@ -70,11 +77,14 @@ class CarScreen(c: CarContext) : Screen(c) {
         return Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext))
     }
 
-    /** The pages (null while charging) and the rows on screen. */
+    /** The pages (null before any car data) and the open page's rows. While charging, the first page is [CHARGING]. */
     private fun content(): Pair<List<CarPage>?, List<CarRow>> {
         val s = snap()
-        if (s.live.charge != null) return null to CHARGING.rows(s)
-        val pages = Dash.car(carContext).take(Dash.MAX_PAGES)
+        if (s.soc == null && s.trips.isEmpty()) return null to emptyList()
+        var pages = Dash.car(carContext).take(Dash.MAX_PAGES)
+        val now = s.live.charge != null
+        if (now != charging) { charging = now; if (now) tab = 0 } // jump to the charging list as it starts
+        if (now) pages = listOf(CHARGING) + pages.drop(1)
         tab = tab.coerceIn(0, pages.size - 1)
         return pages to pages[tab].rows(s)
     }
@@ -86,15 +96,16 @@ class CarScreen(c: CarContext) : Screen(c) {
         val list = ItemList.Builder().apply {
             rows.take(limit).forEach { r -> addItem(Row.Builder().setTitle(r.value).addText(r.label).build()) }
         }.build()
-        fun titled(t: String) = ListTemplate.Builder().setTitle(t).setHeaderAction(Action.APP_ICON).setSingleList(list).build()
-        if (pages == null) return titled("Charging")
-        if (pages.size < 2) return titled(pages[0].name)
+        if (pages == null) return MessageTemplate.Builder("No readings from your Kona yet. When you're parked, open Kona Trips on " +
+            "your phone and choose your OBD adapter in Setup. Only look at your phone when it's safe.")
+            .setTitle("Kona Trips").setHeaderAction(Action.APP_ICON).build()
+        if (pages.size < 2) return ListTemplate.Builder().setTitle(pages[0].name).setHeaderAction(Action.APP_ICON).setSingleList(list).build()
         return TabTemplate.Builder(object : TabTemplate.TabCallback {
             override fun onTabSelected(id: String) { tab = id.toInt(); Prefs.setAaPage(carContext, tab); invalidate() }
         }).setHeaderAction(Action.APP_ICON).apply {
             pages.forEachIndexed { i, p ->
                 addTab(Tab.Builder().setTitle(p.name).setContentId("$i")
-                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, p.icon)).build()).build())
+                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, p.icon)).setTint(CarColor.DEFAULT).build()).build())
             }
         }.setTabContents(TabContents.Builder(ListTemplate.Builder().setSingleList(list).build()).build())
             .setActiveTabContentId("$tab").build()
@@ -121,7 +132,7 @@ fun CarPage.rows(s: Snap): List<CarRow> = ids(s).mapNotNull { Widgets.get(it) }.
     CarRow("${r.value} ${r.unit}".trim(), listOfNotNull(w.label, r.sub).joinToString(" · "))
 }
 
-val CarPage.icon get() = when (builtin) {
+val CarPage.icon get() = if (this === CHARGING) R.drawable.ic_bolt else when (builtin) {
     "p.car" -> R.drawable.ic_car; "p.trip" -> R.drawable.ic_trip; "p.range" -> R.drawable.ic_battery
     "p.tyres" -> R.drawable.ic_tyre; else -> R.drawable.ic_page
 }

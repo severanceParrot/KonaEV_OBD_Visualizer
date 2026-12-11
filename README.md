@@ -8,7 +8,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.35 (version code 58) moves Android Auto to plain text tabs to pass that review; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
+**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
 
@@ -28,7 +28,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 **Android Auto**
 
-The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. Needs Android Auto with car app API 6 or later.
+The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. While charging, the first tab shows the charge. Before the car has been read once, it shows a short setup message instead. Needs Android Auto with car app API 6 or later.
 
 ---
 
