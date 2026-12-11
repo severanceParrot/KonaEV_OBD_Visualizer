@@ -8,7 +8,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.37 (code 60) makes those rows say what the readings mean; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
+**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.38 (code 61) turns them into icon tiles that say what the readings mean, with a tap for detail; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
 
@@ -28,14 +28,15 @@ All data stays on the phone. There is no account, server or analytics.
 
 **Android Auto**
 
-The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. The built-in tabs interpret the readings rather than list them:
-- **Car:** battery %, range and how far before 20 %, the extra range at a steady 80 vs 100 km/h, what climate and electronics cost per hour standing, outside and cabin temperature.
-- **Trip:** this (or the last) trip, how it compares with your usual and the likeliest reason (speed, hard driving, climbing, slow traffic), regen as km, and the battery % you'd be back with on the same drive home.
-- **Since full charge:** km and % used, average against your usual, when you'll next need to charge at your pace, and the cost.
-- **Tyres and temps:** "All tyres OK" or the tyre that's low, battery temperature with what it means, cell balance. For the first 2 minutes after the car starts it shows "Settling", because the sensors read oddly until then.
-- **Charging** (the first tab while plugged in): power, time to 80 % (DC) or full (AC), range added, cost so far.
+The car screen uses Android Auto's own tab and grid templates: each tab is up to six tiles, each a white line icon that shows the state (the battery fills to your %, a tyre tile lights its wheel and shows it hollow when low), one value and a short label. Tapping a tile opens a still detail screen with up to four rows saying what the values mean; Back returns. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33). Icons change only when a value does. Needs Android Auto with car app API 6 or later.
 
-Your own pages list their readings as chosen in the designer. Before the car has been read once, it shows a short setup message instead. Needs Android Auto with car app API 6 or later.
+- **Car:** battery %, range, km before 20 %, the extra range at a steady 80 vs 100 km/h, outside and cabin temperature. Detail adds what climate and electronics cost per hour standing.
+- **Trip:** this (or the last) trip's distance and time, how it compares with your usual and the likeliest reason (speed, hard driving, climbing, slow traffic), efficiency, regen as km, and the battery % you'd be back with on the same drive home.
+- **Since charge:** km and % used since the last full charge, average, when you'll next need to charge at your pace, cost, time since.
+- **Tyres:** one tile per tyre, battery temperature, cell balance. For the first 2 minutes after the car starts it shows "Settling", because the sensors read oddly until then.
+- **Charge** (the first tab while plugged in): power, %, time to 80 % (DC) or full (AC), range added, cost so far, kWh added.
+
+Before the car has been read once, the car screen shows a short setup message instead. Tabs use short names in the car (Car, Trip, Since charge, Tyres). Your own pages show their readings as tiles too. Before the car has been read once, it shows a short setup message instead. Needs Android Auto with car app API 6 or later.
 
 ---
 

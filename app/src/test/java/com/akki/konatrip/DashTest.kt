@@ -117,4 +117,17 @@ class DashTest {
         assertEquals("38 % worse than usual", row.value)
         assertTrue(row.label, row.label.endsWith("mostly faster driving"))
     }
+
+    @Test fun carTiles() {
+        val trip = TripSummary(1, 0, 30 * 60_000L, 20.0, 3.0, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.0, 90)
+        val car = CarData(socDisplay = 50.0, soh = 100.0, tyres = listOf(36.0 to 30, 36.0 to 31, 29.0 to 30, 35.0 to 30))
+        val s = Snap(car, LiveState(), listOf(trip), null)
+        Dash.CAR_DEFAULT.forEach { p -> assertTrue(p.name, p.tiles(s).size in 1..6) }
+        assertEquals(Tile(Glyph("battery", 0.5f), "50 %", "Battery · parked"), CarPage("p.car").tiles(s)[0])
+        val tyres = CarPage("p.tyres").tiles(s)
+        assertEquals(Glyph("tyres", wheel = 2, alert = true), tyres[2].glyph)
+        assertEquals("Rear left · low", tyres[2].label)
+        assertEquals("Settling", CarPage("p.tyres").tiles(s, settling = true).single().value)
+        assertEquals("Since charge", CarPage("p.range").carName)
+    }
 }

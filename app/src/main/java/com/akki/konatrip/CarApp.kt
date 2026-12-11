@@ -12,9 +12,12 @@ import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.ItemList
-import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.MessageTemplate
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Tab
 import androidx.car.app.model.TabContents
@@ -39,10 +42,11 @@ class KonaCarService : CarAppService() {
 }
 
 /**
- * Your car pages (from the phone's dashboard designer) as tabs of plain rows, value first. No drawing and no motion:
- * Play's Android Auto review allows a custom drawn screen only for turn-by-turn navigation apps, and no animation at all.
- * While the car charges, the first tab becomes the charging list (same template, so it never uses up Android Auto's
- * five-template limit). Before the car has ever been read, a message says to set up the adapter on the phone when parked.
+ * Your car pages (from the phone's dashboard designer) as tabs of icon tiles: a state icon, one value, a short label.
+ * Tapping a tile opens the page's detail: what the values mean, in a few still rows; Back returns. No drawing and no
+ * motion: Play's Android Auto review allows a custom drawn screen only for turn-by-turn navigation apps, and no
+ * animation at all. While the car charges, the first tab becomes Charge (same template, so it never uses up Android
+ * Auto's five-template limit). Before the car has ever been read, a message says to set up the adapter when parked.
  */
 class CarScreen(c: CarContext) : Screen(c) {
     private var tab = Prefs.aaPage(c)
@@ -79,42 +83,68 @@ class CarScreen(c: CarContext) : Screen(c) {
         return Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext))
     }
 
-    /** The pages (null before any car data) and the open page's rows. While charging, the first page is [CHARGING]. */
-    private fun content(): Pair<List<CarPage>?, List<CarRow>> {
+    private class Content(val pages: List<CarPage>?, val tiles: List<Tile>, val snap: Snap?, val settling: Boolean) {
+        override fun toString() = "$pages $tiles"
+    }
+
+    /** The pages (null before any car data) and the open page's tiles. While charging, the first page is [CHARGING]. */
+    private fun content(): Content {
         val s = snap()
-        if (s.soc == null && s.trips.isEmpty()) return null to emptyList()
+        if (s.soc == null && s.trips.isEmpty()) return Content(null, emptyList(), null, false)
         var pages = Dash.car(carContext).take(Dash.MAX_PAGES)
         val now = s.live.charge != null
-        if (now != charging) { charging = now; if (now) tab = 0 } // jump to the charging list as it starts
+        if (now != charging) { charging = now; if (now) tab = 0 } // jump to Charge as it starts
         if (now) pages = listOf(CHARGING) + pages.drop(1)
         tab = tab.coerceIn(0, pages.size - 1)
         val t = System.currentTimeMillis()
         readyAt = if (!s.ready) 0L else readyAt.takeIf { it > 0 } ?: t
         // tyre sensors and temperatures read oddly for the first couple of minutes after the car starts
-        return pages to pages[tab].rows(s, aux, settling = readyAt > 0 && t - readyAt < 120_000)
+        val settling = readyAt > 0 && t - readyAt < 120_000
+        return Content(pages, pages[tab].tiles(s, aux, settling), s, settling)
     }
 
+    private fun limit(type: Int, default: Int) = runCatching { carContext.getCarService(ConstraintManager::class.java).getContentLimit(type) }.getOrDefault(default)
+
     override fun onGetTemplate(): Template {
-        val (pages, rows) = content()
-        shown = (pages to rows).toString()
-        val limit = runCatching { carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST) }.getOrDefault(6)
-        val list = ItemList.Builder().apply {
-            rows.take(limit).forEach { r -> addItem(Row.Builder().setTitle(r.value).addText(r.label).build()) }
-        }.build()
-        if (pages == null) return MessageTemplate.Builder("No readings from your Kona yet. When you're parked, open Kona Trips on " +
+        val c = content()
+        shown = c.toString()
+        val pages = c.pages ?: return MessageTemplate.Builder("No readings from your Kona yet. When you're parked, open Kona Trips on " +
             "your phone and choose your OBD adapter in Setup. Only look at your phone when it's safe.")
             .setTitle("Kona Trips").setHeaderAction(Action.APP_ICON).build()
-        if (pages.size < 2) return ListTemplate.Builder().setTitle(pages[0].name).setHeaderAction(Action.APP_ICON).setSingleList(list).build()
+        val page = pages[tab]
+        val open = { screenManager.push(DetailScreen(carContext, page.carName, page.rows(c.snap!!, aux, c.settling))) }
+        val grid = ItemList.Builder().apply {
+            c.tiles.take(limit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID, 6)).forEach { t ->
+                addItem(GridItem.Builder().setTitle(t.value).setText(t.label)
+                    .setImage(CarIcon.Builder(IconCompat.createWithBitmap(Glyphs.bitmap(t.glyph))).build(), GridItem.IMAGE_TYPE_LARGE)
+                    .setOnClickListener(open).build())
+            }
+        }.build()
+        if (pages.size < 2) return GridTemplate.Builder().setTitle(page.carName).setHeaderAction(Action.APP_ICON).setSingleList(grid).build()
         return TabTemplate.Builder(object : TabTemplate.TabCallback {
             override fun onTabSelected(id: String) { tab = id.toInt(); Prefs.setAaPage(carContext, tab); invalidate() }
         }).setHeaderAction(Action.APP_ICON).apply {
             pages.forEachIndexed { i, p ->
-                addTab(Tab.Builder().setTitle(p.name).setContentId("$i")
+                addTab(Tab.Builder().setTitle(p.carName).setContentId("$i")
                     .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, p.icon)).setTint(CarColor.DEFAULT).build()).build())
             }
-        }.setTabContents(TabContents.Builder(ListTemplate.Builder().setSingleList(list).build()).build())
+        }.setTabContents(TabContents.Builder(GridTemplate.Builder().setSingleList(grid).build()).build())
             .setActiveTabContentId("$tab").build()
     }
+}
+
+/** A tile's detail: the page's readings explained, in still rows. Back returns to the tiles. */
+class DetailScreen(c: CarContext, private val title: String, private val rows: List<CarRow>) : Screen(c) {
+    override fun onGetTemplate(): Template {
+        val max = runCatching { carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PANE) }.getOrDefault(4)
+        val pane = Pane.Builder().apply { rows.take(max).forEach { r -> addRow(Row.Builder().setTitle(r.value).addText(r.label).build()) } }.build()
+        return PaneTemplate.Builder(pane).setTitle(title).setHeaderAction(Action.BACK).build()
+    }
+}
+
+/** Short names for the car's tabs, which cut off long ones; the phone keeps the full names. */
+val CarPage.carName get() = when (builtin) {
+    "p.car" -> "Car"; "p.trip" -> "Trip"; "p.range" -> "Since charge"; "p.tyres" -> "Tyres"; "p.charging" -> "Charge"; else -> name
 }
 
 /** One line on the car screen: "72 %" over "Battery level". */
@@ -136,7 +166,8 @@ fun CarPage.rows(s: Snap, aux: Double? = null, settling: Boolean = false): List<
     }
 
 /** Rows that interpret the readings: what they mean for you, not just what the car reports. */
-class Insights(private val s: Snap, private val aux: Double?) {
+class Insights(val snap: Snap, private val aux: Double?) {
+    private val s = snap
     private val car = s.car
     private val soc = s.soc
     private val per100 = s.per100
