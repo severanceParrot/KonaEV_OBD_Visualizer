@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -112,9 +113,9 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
                 }
                 Text("Live preview · scroll it", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             } else {
-                CarPreview(pages, sel, snap, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp))
+                CarPreview(pages, sel, snap, Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(10.dp))
                     .border(BorderStroke(1.dp, Edge), RoundedCornerShape(10.dp))) { sel = it }
-                Text("Tap a tab · Android Auto draws it in its own style", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Text("Tap a tab · in the car, tap a tile for details", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
@@ -353,25 +354,32 @@ private fun WidgetThumb(w: Widget, snap: Snap, trips: List<TripSummary>, modifie
     if (w.big) Scaled(412.dp, modifier.padding(4.dp)) { Column(Modifier.background(Bg)) { DashRow(Dash.Line(full = w.id), snap, trips, still = true) } }
     else Scaled(176.dp, modifier.padding(4.dp)) { WidgetCell(w, snap, false, still = true) }
 
-/** A car screen page as Android Auto lists it: value over label, still. */
+/** A car screen page as Android Auto shows it: tiles of a state icon, one value and a short label, 3 across. */
 @Composable
-private fun CarRows(rows: List<CarRow>, modifier: Modifier = Modifier) = Column(modifier) {
-    rows.take(6).forEach { r ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
-            Text(r.value, color = Ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(r.label, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun CarTiles(tiles: List<Tile>, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    tiles.take(6).chunked(3).forEach { row ->
+        Row(Modifier.fillMaxWidth()) {
+            row.forEach { t ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val img = remember(t.glyph) { Glyphs.bitmap(t.glyph, 96).asImageBitmap() }
+                    androidx.compose.foundation.Image(img, null, Modifier.size(40.dp))
+                    Text(t.value, color = Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.label, color = Dim, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
 
 @Composable
 private fun CarThumb(page: CarPage, snap: Snap, modifier: Modifier) =
-    Scaled(300.dp, modifier.aspectRatio(1.4f).background(Bg).padding(4.dp)) { CarRows(page.rows(snap).take(4)) }
+    Scaled(300.dp, modifier.aspectRatio(1.4f).background(Bg).padding(4.dp)) { CarTiles(page.tiles(snap), Modifier.padding(top = 6.dp)) }
 
 /** One reading as it looks on the car screen. */
 @Composable
 private fun CarTileThumb(w: Widget, snap: Snap, modifier: Modifier) =
-    Scaled(220.dp, modifier.aspectRatio(2.4f).background(Bg).padding(4.dp)) { CarRows(CarPage(title = " ", tiles = listOf(w.id)).rows(snap)) }
+    Scaled(220.dp, modifier.aspectRatio(2.4f).background(Bg).padding(4.dp)) { CarTiles(CarPage(title = " ", tiles = listOf(w.id)).tiles(snap)) }
 
 /** The car screen: the pages as tabs along the top (tap to switch, [onPick]), the open one's rows below. */
 @Composable
@@ -381,11 +389,11 @@ fun CarPreview(pages: List<CarPage>, index: Int, snap: Snap, modifier: Modifier,
     Column(modifier.background(Bg)) {
         if (shown.size > 1) Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             shown.forEachIndexed { i, p ->
-                Text(p.name, color = if (p == page) Bg else Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(p.carName, color = if (p == page) Bg else Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (p == page) Ink else Bg)
                         .clickable { onPick(i) }.padding(horizontal = 8.dp, vertical = 5.dp))
             }
-        } else Text(page.name, color = Ink, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
-        CarRows(page.rows(snap), Modifier.verticalScroll(rememberScrollState()))
+        } else Text(page.carName, color = Ink, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
+        CarTiles(page.tiles(snap), Modifier.padding(top = 4.dp))
     }
 }

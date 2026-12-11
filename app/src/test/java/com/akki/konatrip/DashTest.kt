@@ -101,9 +101,33 @@ class DashTest {
     @Test fun carPagesAreTextRows() {
         val trip = TripSummary(1, 0, 30 * 60_000L, 20.0, 3.0, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.0, 90)
         val s = Snap(CarData(socDisplay = 50.0, soh = 100.0), LiveState(), listOf(trip), null)
-        Dash.CAR_DEFAULT.forEach { p -> assertTrue(p.name, p.rows(s).size in 4..6) }
-        assertEquals(CarRow("50 %", "Battery level"), CarPage("p.car").rows(s)[1])
-        assertEquals("last.km", CarPage("p.trip").ids(s)[0]) // parked: the last trip
-        assertEquals(CarRow("20.0 km", "Distance · Last trip · " + agoFmt(trip.end)), CarPage("p.trip").rows(s)[0])
+        Dash.CAR_DEFAULT.forEach { p -> assertTrue(p.name, p.rows(s).size in 1..6) }
+        assertEquals(CarRow("50 %", "Battery · parked"), CarPage("p.car").rows(s)[0])
+        assertEquals(CarRow("Back with ~44 %", "If you drive the same 20 km back"), CarPage("p.trip").rows(s).last())
+        assertEquals("Settling", CarPage("p.tyres").rows(s, settling = true).single().value)
+    }
+
+    @Test fun insights() {
+        assertEquals("All tyres OK", Insights.tyreRow(listOf(36.0 to 30, 36.0 to 30, 35.0 to 30, 35.0 to 30)).value)
+        assertEquals(CarRow("Rear left 29 psi", "7 below the others · 36 36 29 36 psi"), Insights.tyreRow(listOf(36.0 to 30, 36.0 to 30, 29.0 to 30, 36.0 to 30)))
+        assertEquals(187, Insights.minutesToCharge(50.0, 7.0, false)) // 19.6 kWh at 6.3 kW after losses
+        val fast = TripSummary(2, 0, 60_000L * 20, 20.0, 3.6, 0.3, 80.0, 72.0, 60.0, 110.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.6, 80)
+        val calm = (3L..6L).map { TripSummary(it, 0, 60_000L * 30, 20.0, 2.6, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.05, 90) }
+        val row = Insights(Snap(CarData(), LiveState(), listOf(fast) + calm, null), null).vsUsual(fast)!!
+        assertEquals("38 % worse than usual", row.value)
+        assertTrue(row.label, row.label.endsWith("mostly faster driving"))
+    }
+
+    @Test fun carTiles() {
+        val trip = TripSummary(1, 0, 30 * 60_000L, 20.0, 3.0, 0.5, 80.0, 74.0, 40.0, 70.0, 0.0, 0.0, 20.0, 25.0, 30.0, 0, 0, 0.0, 90)
+        val car = CarData(socDisplay = 50.0, soh = 100.0, tyres = listOf(36.0 to 30, 36.0 to 31, 29.0 to 30, 35.0 to 30))
+        val s = Snap(car, LiveState(), listOf(trip), null)
+        Dash.CAR_DEFAULT.forEach { p -> assertTrue(p.name, p.tiles(s).size in 1..6) }
+        assertEquals(Tile(Glyph("battery", 0.5f), "50 %", "Battery · parked"), CarPage("p.car").tiles(s)[0])
+        val tyres = CarPage("p.tyres").tiles(s)
+        assertEquals(Glyph("tyres", wheel = 2, alert = true), tyres[2].glyph)
+        assertEquals("Rear left · low", tyres[2].label)
+        assertEquals("Settling", CarPage("p.tyres").tiles(s, settling = true).single().value)
+        assertEquals("Since charge", CarPage("p.range").carName)
     }
 }
