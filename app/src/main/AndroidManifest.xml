@@ -14,8 +14,6 @@
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
-    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
     <application
         android:label="Kona Trips"
@@ -37,13 +35,13 @@
             android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE">
             <intent-filter><action android:name="android.companion.CompanionDeviceService" /></intent-filter>
         </service>
-        <!-- Android Auto -->
+        <!-- Android Auto: IOT category, templates only (car API 6+ for tabs) -->
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
-        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="1" />
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="6" />
         <service android:name=".KonaCarService" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
+                <category android:name="androidx.car.app.category.IOT" />
             </intent-filter>
         </service>
         <provider

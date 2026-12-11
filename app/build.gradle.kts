@@ -17,8 +17,8 @@ android {
         applicationId = "com.akki.konatrip"
         minSdk = 31
         targetSdk = 36
-        versionCode = 57
-        versionName = "0.34"
+        versionCode = 58
+        versionName = "0.35"
         ndk { abiFilters += "arm64-v8a" } // all recent Android phones; keeps the APK small
     }
     signingConfigs {
@@ -56,7 +56,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
-    implementation("androidx.car.app:app:1.4.0")
+    implementation("androidx.car.app:app:1.7.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test.ext:junit:1.2.1")

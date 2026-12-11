@@ -134,7 +134,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, dash: List<String>? = 
     val ctx = LocalContext.current
     val items = dash ?: remember { Dash.phone(ctx) }
     val trips = remember(s.recording) { TripStore.list(ctx) }
-    val tally by produceState<RangeArt.Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
+    val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
     val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx))
     val charging = s.charge != null
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {

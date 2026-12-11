@@ -1,6 +1,6 @@
 # Kona Trips: an OBD trip and battery dashboard for the Hyundai Kona Electric
 
-An Android app that reads the Kona Electric over a Bluetooth OBD adapter. It logs every trip (GPS route, energy, driving style), every charge (with charge curves and an optional cost log), and battery and car health. On the car's Android Auto screen it shows four swipeable pages: the car, the current trip, range since the last full charge, and tyres and temperatures. A charging screen replaces them while the car charges.
+An Android app that reads the Kona Electric over a Bluetooth OBD adapter. It logs every trip (GPS route, energy, driving style), every charge (with charge curves and an optional cost log), and battery and car health. On the car's Android Auto screen it shows four tabs of readings: the car, the current trip, range since the last full charge, and tyres and temperatures. A charging list replaces them while the car charges.
 
 The phone's Car tab and the car screen pages are dashboards you can rearrange: every reading is its own widget, placed in a designer with a live preview. Units (km or miles, °C or °F, psi, bar or kPa, and six efficiency units) are set in **Setup → Units**. Trips can be exported as JSON for your own analysis.
 
@@ -8,7 +8,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). The current release is 0.33 (version code 56): it stops phantom charges being logged from a bogus 0 % battery reading when the adapter connects, and lets you delete a wrong charge. It replaces 0.32 (the redesigned dashboard designer). 0.33 is waiting for Google's review on both production and open testing, so the link may show "not found" until it is approved. You can also build it yourself with the steps below.
+**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.35 (version code 58) moves Android Auto to plain text tabs to pass that review; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
 
@@ -28,11 +28,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 **Android Auto**
 
-| | |
-|---|---|
-| <img src="docs/screenshots/aa-car.png" width="400" alt="Android Auto car page"> | <img src="docs/screenshots/aa-trip.png" width="400" alt="Android Auto current trip"> |
-| <img src="docs/screenshots/aa-range.png" width="400" alt="Android Auto range and since full charge"> | <img src="docs/screenshots/aa-tyres.png" width="400" alt="Android Auto tyres and temperatures"> |
-| <img src="docs/screenshots/aa-charging.png" width="400" alt="Android Auto charging screen"> | <img src="docs/screenshots/aa-custom-page.png" width="400" alt="Android Auto custom page of readings"> |
+The car screen uses Android Auto's own list and tab templates: plain rows, value over label, with no drawing and no animation. Google Play only lets turn-by-turn navigation apps draw their own car screen, and allows no animation on it, so 0.35 replaced the drawn car pages (which Play rejected in 0.33) with these. Android Auto picks the colours and type. Needs Android Auto with car app API 6 or later.
 
 ---
 
@@ -106,7 +102,7 @@ Android Auto only shows apps that were installed from Google Play. A sideloaded 
    - Under **Advanced settings → Form factors**, add **Android Auto** if Play asks for it.
    - Play may ask you to fill in a few App content items first (privacy policy, data safety, target audience). For internal testing, short honest answers are enough: the app collects location and stores it only on the device.
 5. Open the **opt-in link** from the Testers tab on the phone, accept, and install from the Play Store. It can take up to an hour to appear the first time.
-6. Connect the phone to the car. In Android Auto's launcher, open **Kona Trips**. Swipe or use ‹ › to change pages.
+6. Connect the phone to the car. In Android Auto's launcher, open **Kona Trips**. Tap the tabs at the top to change pages.
 
 **Updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build again (step 3), and upload a new internal testing release.
 
@@ -116,7 +112,7 @@ Android Auto only shows apps that were installed from Google Play. A sideloaded 
 
 ## Range calculation
 
-None of the range figures are read from the car. The Kona's own range estimate isn't readable over OBD, so the app works range out from the battery and your logged trips. Every range the app shows (Car tab, Android Auto car page, "Yours" row) uses the same sum. If this logic changes, update this section. The code is `kwhLeft` and `recentPer100` in `Trips.kt`, and `RangeArt` in `CarApp.kt`.
+None of the range figures are read from the car. The Kona's own range estimate isn't readable over OBD, so the app works range out from the battery and your logged trips. Every range the app shows (Car tab, Android Auto) uses the same sum. If this logic changes, update this section. The code is `kwhLeft` and `recentPer100` in `Trips.kt`.
 
 **1. Energy left in the battery**
 
@@ -142,16 +138,7 @@ None of the range figures are read from the car. The Kona's own range estimate i
 
 Example: 88% × 39.2 kWh × 96% health = 33.1 kWh, at 12.8 kWh/100 km = 259 km.
 
-**4. Range at steady speed (Android Auto range page)**
-
-`kWh/100 km at speed v = 6.5 + 0.000972 × v² + (climate and electronics kW × 100 ÷ v)`
-
-- **6.5 kWh/100 km** is tyres and drivetrain at a steady speed. It's a guess (`RangeArt.ROLL`) to be fitted against real highway logs.
-- **0.000972 × v²** is air drag: ½ × 1.2 kg/m³ air × 0.68 m² drag area, at 90% drivetrain efficiency.
-- **Climate and electronics kW** is what the car drew while standing still on your trips since the last charge. Until it's measured, the app uses 0.67 kW. Spread over the km, it matters most at low speed.
-- Each row is the energy left from step 1, divided by that speed's kWh/100.
-
-**5. Where the trip's energy went (trip detail)**
+**4. Where the trip's energy went (trip detail)**
 
 The head unit shows a Driving / Climate / Electronics / Battery care split, but the car doesn't share it over OBD. The trip page estimates two parts instead. **Climate + electronics** = the power the car drew while stopped on that trip, multiplied by the whole trip time. **Driving** is the rest. It appears once a trip has at least a minute of standing still.
 
@@ -173,13 +160,12 @@ Things are set up for the **India 39.2 kWh, 90-cell** Kona Electric:
 | `TripService.kt` | Foreground service: polls the car, records trips, detects charging |
 | `Trips.kt` | Trip samples, summaries, driving score, storage, settings (`Prefs`) |
 | `Charging.kt` | Charge log, charge curves and cost |
-| `CarApp.kt`, `AaPages.kt` | Android Auto screens, drawn on the car's surface |
+| `CarApp.kt` | Android Auto: an IOT category car app showing your car pages as tabs of text rows (templates only) |
 | `Home.kt`, `TripsUi.kt`, `TripDetail.kt`, `Health.kt`, `MainActivity.kt` | Phone screens (Jetpack Compose); Setup is in `MainActivity.kt` |
 | `Charts.kt`, `Ui.kt` | Trip charts (`TripChart`, `EnergyBars`) and shared UI pieces |
-| `Dash.kt`, `CarDash.kt`, `Designer.kt` | Customisable dashboards: the reading catalogue (`Widgets`), saved layouts (`Dash`), the car screen painter and custom pages (`CarPainter`, `TilesArt`), and the designer with its live preview |
+| `Dash.kt`, `Designer.kt` | Customisable dashboards: the reading catalogue (`Widgets`), saved layouts (`Dash`), and the designer with its live preview |
 | `Units.kt` | Display units (distance, temperature, pressure, efficiency) |
 | `TripExport.kt` | Export for analysis: one trip as JSON, or every trip as a zip with a README describing each column |
-| `Compact.kt` | Android Auto pages for the split-screen card (2/3 and 1/3 of the screen) |
 | `AutoStart.kt` | Starts recording when the phone connects to the car's Bluetooth |
 | `TripBackup.kt` | Backup and restore to a zip in Downloads |
 | `app/src/test/` | Unit tests and Robolectric screenshot tests (`./gradlew testSideDebugUnitTest`) |
