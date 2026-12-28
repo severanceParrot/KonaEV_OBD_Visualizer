@@ -27,7 +27,10 @@ class RetroTest {
     private val trips = listOf(trip(9, 12.4)) + (1L..8L).map { trip(it, 13.6) }
     private val log = (0..1500).map { i -> Sample(i * 1000L, kmh = 40 + 20 * sin(i / 60.0), kw = 6 + 9 * sin(i / 37.0)) }
     private val logged = RetroData.Log(12.0, true, 40.0, listOf(.02, -.05, .7, .0), 37.0, 37.6, .4, 21.0, mapOf(true to (4..19).associateWith { if (it < 15) 41.0 else 18.0 }, false to (4..19).associateWith { 7.0 }))
-    private val drive = RetroData.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, RetroData.bars(log, 10.0), false, logged)
+    private fun launch(top: Double) = Move(now, true, (0..45).map { (it / 5.0).let { s -> Move.Point(s, top * (1 - kotlin.math.exp(-s / 5)) / (1 - kotlin.math.exp(-1.8)), if (s < 1) 95 * s else 95 - s * 4) } })
+    private fun stop(regen: Double) = Move(now, false, (0..30).map { (it / 5.0).let { s -> Move.Point(s, 62 - s * 10, -regen * sin(s / 6 * 3.1)) } })
+    private val moves = listOf(30.0, 46.0, 18.0, 40.0, 52.0, 35.0).map { stop(it) } + launch(104.0) + stop(44.0)
+    private val drive = RetroData.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, RetroData.bars(log, 10.0), false, logged, moves, 3.9 to 8.1)
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> RetroData.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
     private fun shot(name: String, page: Int, d: RetroData, w: Int = 1280, at: Float = 4f, art: RetroArt = RetroArt(ctx.assets)) {
@@ -42,8 +45,13 @@ class RetroTest {
     @Test fun pages() {
         shot("start", RetroArt.DRIVE, drive, at = 1f); shot("drive", RetroArt.DRIVE, drive); shot("energy", RetroArt.ENERGY, drive); shot("car", RetroArt.CAR, drive); shot("battery", RetroArt.BATTERY, drive); shot("split", RetroArt.DRIVE, drive, 775)
     }
+    @Test fun replay() {
+        shot("replay-moving", RetroArt.REPLAY, drive)
+        val still = RetroData.of(Snap(car.copy(current = 2.0), LiveState(running = true, recording = true, car = car.copy(current = 2.0), trip = trips[0], kmh = 0.0), trips, null), .9, emptyList(), false, logged, moves, 3.9 to 8.1)
+        shot("replay-stop", RetroArt.REPLAY, still, at = 5f); shot("replay-launch", RetroArt.REPLAY, still, at = 16.5f)
+    }
     @Test fun charging() { shot("charge", RetroArt.CHARGE, charging(false)); shot("charge-dc", RetroArt.CHARGE, charging(true)); shot("split-charge", RetroArt.CHARGE, charging(true), 775) }
-    @Test fun nothingRead() { val none = RetroData.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..4).forEach { shot("none$it", it, none) } }
+    @Test fun nothingRead() { val none = RetroData.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..5).forEach { shot("none$it", it, none) } }
 
     @Test fun consumptionBars() {
         val b = RetroData.bars((0..3600).map { Sample(it * 1000L, kmh = 36.0, kw = if (it > 3500) 7.2 else 3.6) }, 10.0) // 36 km/h: 1 km every 100 s

@@ -316,6 +316,9 @@ object Prefs {
     fun chargeAlert(c: Context) = p(c).getInt("chargeAlert", 80)
     fun setChargeAlert(c: Context, v: Int) = p(c).edit().putInt("chargeAlert", v).apply()
     /** Which Android Auto page was showing last (0-3). */
+    /** Quickest seconds from standing to [kmh], or null. */
+    fun best(c: Context, kmh: Double) = p(c).getFloat("best${kmh.toInt()}", 0f).toDouble().takeIf { it > 0 }
+    fun keepBest(c: Context, kmh: Double, s: Double) { if (s < (best(c, kmh) ?: 999.0)) p(c).edit().putFloat("best${kmh.toInt()}", s.toFloat()).apply() }
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
 }

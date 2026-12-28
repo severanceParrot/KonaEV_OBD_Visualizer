@@ -18,6 +18,7 @@ data class CarData(
     val cells: List<Double?> = List(96) { null },
     val auxV: Double? = null, val cecKwh: Double? = null, val cedKwh: Double? = null, val opHours: Double? = null,
     val odoKm: Int? = null, val indoorC: Double? = null, val outdoorC: Double? = null,
+    val rpm: Int? = null, // drive motor
     val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR
 ) {
     val powerKw get() = if (voltage != null && current != null) voltage * current / 1000 else null
@@ -28,7 +29,7 @@ data class CarData(
         maxRegenKw ?: o.maxRegenKw, maxPowerKw ?: o.maxPowerKw, battMinC ?: o.battMinC, battMaxC ?: o.battMaxC,
         moduleTemps.ifEmpty { o.moduleTemps }, inletC ?: o.inletC, cellMaxV ?: o.cellMaxV, cellMinV ?: o.cellMinV,
         cells.mapIndexed { i, v -> v ?: o.cells.getOrNull(i) }, auxV ?: o.auxV, cecKwh ?: o.cecKwh, cedKwh ?: o.cedKwh,
-        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, tyres ?: o.tyres,
+        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, tyres ?: o.tyres,
     )
 }
 
@@ -83,7 +84,7 @@ object Kona {
                 battMinC = minOf(s(14), s(15)), battMaxC = maxOf(s(14), s(15)),
                 moduleTemps = (16..19).map { s(it) }, inletC = s(22),
                 cellMaxV = u(23) / 50.0, cellMinV = u(25) / 50.0, auxV = u(29) / 10.0,
-                cecKwh = u32(38) / 10.0, cedKwh = u32(42) / 10.0, opHours = u32(46) / 3600.0,
+                cecKwh = u32(38) / 10.0, cedKwh = u32(42) / 10.0, opHours = u32(46) / 3600.0, rpm = if (r.size > 57) s16(53) else null,
             )
             "220105" -> d.copy(soh = u16(25) / 10.0, socDisplay = (u(31) / 2.0).takeIf { it in 0.5..100.0 }) // 0 while the BMS wakes up
             "220102", "220103", "220104" -> {
