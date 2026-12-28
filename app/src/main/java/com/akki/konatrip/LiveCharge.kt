@@ -27,15 +27,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
@@ -137,7 +135,7 @@ private fun ChargingCar(dc: Boolean, still: Boolean, modifier: Modifier) {
         while (true) withFrameNanos { now -> at = (at + (now - last) / 1e9f * if (dc) 46 else 20) % 24; last = now }
     }
     val glow = if (dc) ChargeBlue else ChargeGreen
-    Canvas(modifier.aspectRatio(680f / 640f).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).semantics { contentDescription = "Your Kona charging" }) {
+    Canvas(modifier.aspectRatio(680f / 640f).clipToBounds().semantics { contentDescription = "Your Kona charging" }) {
         val c = Offset(size.width / 2, size.height * .5f)
         drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = .30f), Color.Transparent), c, size.width * .62f), size.width * .62f, c)
         val img = frames.getOrNull(at.toInt().coerceAtMost(frames.size - 1).coerceAtLeast(0)) ?: return@Canvas
@@ -145,7 +143,9 @@ private fun ChargingCar(dc: Boolean, still: Boolean, modifier: Modifier) {
         drawImage(img, dstSize = IntSize(size.width.toInt(), h), dstOffset = androidx.compose.ui.unit.IntOffset(0, (size.height - h).toInt()),
             colorFilter = if (dc) toBlue else null, filterQuality = FilterQuality.Medium)
         // the render has its own floor light: fade it out instead of ending on a hard line
-        drawRect(Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black, .84f to Color.Black, 1f to Color.Transparent, endY = size.height - 2f), Offset(0f, -1f), Size(size.width, size.height + 2f), blendMode = BlendMode.DstIn)
+        val top = size.height * .12f; val foot = size.height * .74f
+        drawRect(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0f)), 0f, top), size = Size(size.width, top))
+        drawRect(Brush.verticalGradient(listOf(Bg.copy(alpha = 0f), Bg), foot, size.height - 2f), Offset(0f, foot), Size(size.width, size.height - foot + 1f))
     }
 }
 
