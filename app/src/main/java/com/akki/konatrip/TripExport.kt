@@ -80,10 +80,41 @@ object TripExport {
                 .put("note", "Every logged sample, including the minutes parked after the drive that the summary leaves out."))
     }
 
+    /** Spreadsheet headings: name and unit, in the order of [Sample.COLS]. */
+    private val HEADINGS = listOf("Latitude", "Longitude", "Height (m)", "Speed (km/h)", "Battery (%)", "Battery power (kW)", "Battery warmest (C)",
+        "Energy out counter (kWh)", "Energy in counter (kWh)", "Outside (C)", "Pack voltage (V)", "Pack current (A)", "Battery coolest (C)",
+        "Lowest cell (V)", "Highest cell (V)", "Battery coolant (C)", "12 V battery (V)", "Battery computer charge (%)", "Regen limit (kW)", "Power limit (kW)",
+        "Cabin (C)", "Odometer (km)", "Tyre FL (psi)", "Tyre FR (psi)", "Tyre RL (psi)", "Tyre RR (psi)",
+        "Tyre FL (C)", "Tyre FR (C)", "Tyre RL (C)", "Tyre RR (C)", "Battery health (%)")
+
+    /**
+     * One trip as a plain table any spreadsheet opens: a row a second, local time, headings with units, distance and
+     * energy added up along the way, and each slow reading repeated until the next one so there are no holes.
+     */
+    fun csv(c: Context, t: TripSummary): String = buildString {
+        append("Time,Seconds,Distance (km),Energy used (kWh),").append(HEADINGS.joinToString(",")).append("\n")
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val s = TripStore.samples(c, t.id)
+        val last = MutableList(HEADINGS.size) { "" }
+        var km = 0.0; var kwh = 0.0; var fix: Sample? = null; var prev: Sample? = null; var row = Long.MIN_VALUE
+        s.forEach { x ->
+            if (!x.lat.isNaN()) { fix?.let { if (x.t - it.t < 60_000) km += distKm(it, x) }; fix = x }
+            prev?.let { val dt = (x.t - it.t) / 1000.0; if (dt > 0 && dt <= 10 && !x.kw.isNaN()) kwh += x.kw * dt / 3600 }
+            prev = x
+            x.csv().split(',').drop(1).forEachIndexed { i, v -> if (v != "NaN") last[i] = if (i < 2) v else "%.3f".format(Locale.US, v.toDouble()).trimEnd('0').trimEnd('.') }
+            val sec = (x.t - s.first().t) / 1000
+            if (sec == row) return@forEach
+            row = sec
+            append(time.format(Date(x.t))).append(",$sec,").append("%.3f,%.4f,".format(Locale.US, km, kwh)).append(last.joinToString(",")).append("\n")
+        }
+    }
+
     private fun dir(c: Context) = File(c.filesDir, "export").apply { deleteRecursively(); mkdirs() }
     private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(t))
 
     fun tripFile(c: Context, t: TripSummary) = File(dir(c), "kona-trip-${stamp(t.start)}.json").apply { writeText(json(c, t).toString(1)) }
+
+    fun tripCsv(c: Context, t: TripSummary) = File(dir(c), "kona-trip-${stamp(t.start)}.csv").apply { writeText(csv(c, t)) }
 
     /** One zip: README, a summary row per trip, each trip's raw samples, charges, charge curves and the logbook. */
     fun allFile(c: Context): File {
@@ -104,7 +135,9 @@ object TripExport {
                         s.map { it.battMinC }.filter { !it.isNaN() }.minOrNull() ?: "", s.map { it.battC }.filter { !it.isNaN() }.maxOrNull() ?: "",
                         "trips/${t.id}.csv").joinToString(",") + "\n"
                 })
-            trips.forEach { t -> TripStore.csvFile(c, t.id).takeIf { it.exists() }?.let { put("trips/${t.id}.csv", it) } }
+            trips.forEach { t -> TripStore.csvFile(c, t.id).takeIf { it.exists() }?.let { put("trips/${t.id}.csv", it) }
+                TripStore.rawFile(c, t.id).takeIf { it.exists() }?.let { put("undecoded/${t.id}.txt", it) }
+                put("spreadsheets/${stamp(t.start)}.csv", csv(c, t)) }
             File(c.filesDir, "charges.csv").takeIf { it.exists() }?.let { put("charges.csv", "start,end,socFrom,socTo,kwh,peakKw,live,price,place\n" + it.readText()) }
             ChargeLog.readingsDir(c).listFiles().orEmpty().filter { it.isFile }.forEach { put("charge-readings/${it.name}", it) }
             Logbook.file(c).takeIf { it.exists() }?.let { put("logbook.json", it) }
@@ -116,6 +149,8 @@ object TripExport {
         append("# Kona Trips export\n\n$ABOUT\n\n")
         append("$n trips. Times in trips.csv are ISO 8601 with the phone's time zone; times inside files are Unix milliseconds (UTC).\n\n")
         append("## Files\n- `trips.csv`: one row per trip (summary, as the app shows it; the minutes parked after a drive are left out).\n")
+        append("- `spreadsheets/<date>.csv`: the easiest one to open. One trip as a table, a row a second, local time, units in the headings, no holes.\n")
+        append("- `undecoded/<id>.txt`: the car's raw replies every 30 s, for working out readings the app can't decode yet.\n")
         append("- `trips/<id>.csv`: every logged sample of that trip. Header row names the columns below; empty or NaN = not read at that moment. Older trips lack the newer columns.\n")
         append("- `charges.csv`: charging sessions (time, % from and to, kWh, peak kW, 1 = watched live, price typed in, place).\n")
         append("- `charge-readings/<start>.csv`: a reading every 10 s during live-watched charges (t, soc %, kW, battery min/max °C).\n")
@@ -131,5 +166,6 @@ object TripExport {
         ))
     }
     fun shareTrip(c: Context, t: TripSummary) = share(c, tripFile(c, t), "application/json", "Export trip")
+    fun shareTripCsv(c: Context, t: TripSummary) = share(c, tripCsv(c, t), "text/csv", "Export trip")
     fun shareAll(c: Context) = share(c, allFile(c), "application/zip", "Export all trips")
 }

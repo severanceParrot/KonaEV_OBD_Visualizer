@@ -192,7 +192,7 @@ class Insights(val snap: Snap, private val aux: Double?) {
         val (lo, hi) = if (Units.mi) 50.0 * Units.MI to 65.0 * Units.MI else 80.0 to 100.0
         return listOfNotNull(
             CarRow(soc?.let { pct(it) } ?: "––", "Battery · " + when { s.live.charge != null -> "charging"; s.ready -> "ready"; else -> "parked" }),
-            CarRow(r?.let { km(it) } ?: "––", "Range at ${Units.ef(per100)} ${Units.eU}" +
+            CarRow(r?.let { km(it) } ?: "––", "Range at ${Units.ef(per100)} ${Units.eU}" + (s.rangeWhy?.let { " · ${it.replaceFirstChar(Char::lowercase)}" } ?: "") +
                 (soc?.takeIf { it > 20 }?.let { " · ${km(kwhLeft(it - 20, car.soh) / per100 * 100)} before 20 %" } ?: "")),
             rangeAt(lo)?.let { a -> rangeAt(hi)?.let { b ->
                 CarRow("+${km(a - b)} at ${Units.spd(lo).roundToInt()}", "${km(a)} at a steady ${Units.spd(lo).roundToInt()}, ${km(b)} at ${Units.spd(hi).roundToInt()} ${Units.sU}") } },
@@ -221,15 +221,7 @@ class Insights(val snap: Snap, private val aux: Double?) {
         val d = (t.per100 / base - 1) * 100
         if (kotlin.math.abs(d) < 3) return CarRow("About usual", "${Units.ef(t.per100)} ${Units.eU}, your usual is ${Units.ef(base)}")
         val worse = d > 0
-        fun avg(f: (TripSummary) -> Double) = others.sumOf { f(it) * it.km } / others.sumOf { it.km }
-        // each cause as how far this trip is from your usual, in rough "share of the difference" terms
-        val causes = listOf(
-            (if (worse) "faster driving" else "gentler speeds") to (t.fastShare - avg { it.fastShare }) * 2,
-            (if (worse) "hard accelerating and braking" else "smooth driving") to ((t.hardAccel + t.hardBrake) / t.km - avg { (it.hardAccel + it.hardBrake) / it.km }) * 3,
-            (if (worse) "climbing" else "downhill") to ((t.climbM - t.descentM) / t.km - avg { (it.climbM - it.descentM) / it.km }) / 10,
-            (if (worse) "slow traffic" else "free-flowing traffic") to (avg { it.avgKmh } - t.avgKmh) / 30,
-        ).map { (n, v) -> n to if (worse) v else -v }.maxByOrNull { it.second }
-        val why = causes?.takeIf { it.second > 0.1 }?.first
+        val why = causeOf(t, others, worse)
         return CarRow("${d.let { kotlin.math.abs(it) }.roundToInt()} % ${if (worse) "worse" else "better"} than usual",
             "${Units.ef(t.per100)} vs ${Units.ef(base)} ${Units.eU}" + (why?.let { " · mostly $it" } ?: ""))
     }
@@ -282,11 +274,13 @@ class Insights(val snap: Snap, private val aux: Double?) {
         private val WHEELS = listOf("Front left", "Front right", "Rear left", "Rear right")
         const val LOW_PSI = 30.0
 
-        /** Minutes to 80 % (DC, which slows above it) or full (AC) at [kw]; ~10 % charging losses. */
-        fun minutesToCharge(soc: Double, kw: Double, dc: Boolean): Int? {
-            val target = if (dc) 80.0 else 100.0
+        /** Minutes to [target] % (80 on DC, full on AC unless given) at [kw]; ~10 % charging losses. */
+        fun minutesToCharge(soc: Double, kw: Double, dc: Boolean, target: Double = if (dc) 80.0 else 100.0): Int? {
             if (kw < 0.5 || soc >= target) return null
-            return ((target - soc) / 100 * CAPACITY_KWH / (kw * 0.9) * 60).roundToInt()
+            fun h(pct: Double, at: Double) = pct.coerceAtLeast(0.0) / 100 * CAPACITY_KWH / (at * 0.9)
+            // GUESS: DC slows to about 15 kW above 80 %, until a full DC charge has been logged
+            val hours = if (dc) h(minOf(target, 80.0) - soc, kw) + h(target - maxOf(soc, 80.0), minOf(kw, 15.0)) else h(target - soc, kw)
+            return (hours * 60).roundToInt()
         }
 
         /** "All tyres OK", or the tyre that is low or well below the others. */

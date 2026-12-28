@@ -23,7 +23,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,55 +91,126 @@ fun dayLabel(t: Long): String {
 
 fun hm(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
 
+/** Every drive, by day or sorted, and what a week, month or year adds up to. */
 @Composable
-fun TripsScreen(live: LiveState, open: (TripSummary) -> Unit) {
+fun TripsScreen(live: LiveState, startView: Int = 0, open: (TripSummary) -> Unit) {
     val ctx = LocalContext.current
     val trips = remember(live.recording) { TripStore.list(ctx) }
     val usual = remember(trips) { allPer100(trips) }
+    val tariff = remember { Prefs.tariff(ctx) }
+    var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the log, then week, month, year
+    var back by rememberSaveable { mutableIntStateOf(0) } // how many weeks, months or years ago
+    var sort by rememberSaveable { mutableIntStateOf(0) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Header("Trips", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"} · ${Units.df(trips.sumOf { it.km }, 0)} in total") }
-        if (trips.isEmpty()) item {
-            Panel { Note("No trips yet. Tap Start on the Car tab, then go for a drive. Each trip appears here with its route, energy and battery data.") }
-        } else { item { WeekCard(trips, usual) }; item { AllTime(trips) }; item { SpeedEfficiency(trips, remember { CarStore.load(ctx).soh }) } }
-        trips.groupBy { dayLabel(it.start) }.forEach { (day, list) ->
-            item(key = "h$day") { Text(day.uppercase(), color = Dim, fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp)) }
-            items(list, key = { it.id }) { t -> TripCard(t, usual) { open(t) } }
+        item { Header("Trip log", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total") }
+        if (trips.isEmpty()) {
+            item { Panel { Note("No trips yet. With the adapter plugged in and chosen in Setup, your next drive appears here with its route, speed, temperatures and battery data.") } }
+            return@LazyColumn
+        }
+        item { Segments(listOf("All", "Week", "Month", "Year"), view) { view = it; back = 0 } }
+        if (view > 0) {
+            val p = period(view, back)
+            val inside = trips.filter { it.start in p.start until p.end }
+            item(key = "p$view$back") { PeriodCard(p, inside, tariff, usual, older = trips.any { it.start < p.start }, newer = back > 0) { back += it } }
+            if (inside.isNotEmpty()) item(key = "speed") { SpeedEfficiency(inside, remember { CarStore.load(ctx).soh }) }
+            if (view == 3) item { AllTime(trips) }
+            return@LazyColumn
+        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Latest", "Longest", "Used most", "Smoothest").forEachIndexed { i, n ->
+                    Chip(n, if (sort == i) Blue else Soft, Modifier.selectable(sort == i, role = Role.RadioButton) { sort = i }, big = true)
+                }
+            }
+        }
+        if (sort == 0) trips.groupBy { dayLabel(it.start) }.forEach { (day, list) ->
+            item(key = "h$day") {
+                Column(Modifier.padding(top = 10.dp)) {
+                    Text(day, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${Units.df(list.sumOf { it.km })}, ${f(list.sumOf { it.kwh })} kWh, ₹${rupees(list.sumOf { it.kwh } * tariff * 1.1)}", color = Dim, fontSize = 14.sp)
+                }
+            }
+            items(list, key = { it.id }) { t -> TripCard(t, tariff, false) { open(t) } }
+        } else items(when (sort) {
+            1 -> trips.sortedByDescending { it.km }
+            2 -> trips.filter { !it.per100.isNaN() }.sortedByDescending { it.per100 }
+            else -> trips.filter { it.km >= 1 }.sortedByDescending { it.score }
+        }, key = { it.id }) { t -> TripCard(t, tariff, true) { open(t) } }
+    }
+}
+
+/** A calendar week (from Monday), month or year, cut into the [parts] its bars show: label, start, end. */
+class Period(val title: String, val start: Long, val end: Long, val parts: List<Triple<String, Long, Long>>)
+
+/** [kind] 1 week, 2 month, 3 year; [back] 0 = the current one, 1 = the one before. */
+fun period(kind: Int, back: Int, now: Long = System.currentTimeMillis()): Period {
+    fun fmt(p: String, t: Long) = SimpleDateFormat(p, Locale.getDefault()).format(Date(t))
+    val c = Calendar.getInstance().apply {
+        timeInMillis = now; listOf(Calendar.HOUR_OF_DAY, Calendar.MINUTE, Calendar.SECOND, Calendar.MILLISECOND).forEach { set(it, 0) }
+        when (kind) {
+            1 -> { add(Calendar.DAY_OF_YEAR, -((get(Calendar.DAY_OF_WEEK) + 5) % 7) - 7 * back) }
+            2 -> { set(Calendar.DAY_OF_MONTH, 1); add(Calendar.MONTH, -back) }
+            else -> { set(Calendar.DAY_OF_YEAR, 1); add(Calendar.YEAR, -back) }
         }
     }
+    val start = c.timeInMillis
+    fun plus(field: Int, n: Int) = (c.clone() as Calendar).apply { add(field, n) }.timeInMillis
+    return when (kind) {
+        1 -> plus(Calendar.DAY_OF_YEAR, 7).let { end -> Period("${fmt("d MMM", start)} to ${fmt("d MMM", end - 1)}", start, end,
+            (0..6).map { val a = plus(Calendar.DAY_OF_YEAR, it); Triple(fmt("EEE", a).take(3), a, plus(Calendar.DAY_OF_YEAR, it + 1)) }) }
+        2 -> plus(Calendar.MONTH, 1).let { end -> Period(fmt("MMMM yyyy", start), start, end,
+            (0..4).map { val a = plus(Calendar.DAY_OF_YEAR, it * 7); Triple(a, minOf(end, plus(Calendar.DAY_OF_YEAR, it * 7 + 7)), 0) }
+                .filter { it.first < end }.map { (a, b) -> Triple(fmt("d", a) + "–" + fmt("d", b - 1), a, b) }) }
+        else -> plus(Calendar.YEAR, 1).let { end -> Period(fmt("yyyy", start), start, end,
+            (0..11).map { val a = plus(Calendar.MONTH, it); Triple(fmt("MMM", a).take(1), a, plus(Calendar.MONTH, it + 1)) }) }
+    }
+}
+
+@Composable
+private fun PeriodCard(p: Period, trips: List<TripSummary>, tariff: Double, usual: Double, older: Boolean, newer: Boolean, step: (Int) -> Unit) = Panel {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(p.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        TextButton({ step(1) }, enabled = older) { Text("Earlier", color = if (older) Blue else Edge) }
+        TextButton({ step(-1) }, enabled = newer) { Text("Later", color = if (newer) Blue else Edge) }
+    }
+    if (trips.isEmpty()) { Note("No drives in this period."); return@Panel }
+    val km = p.parts.map { (_, a, b) -> trips.filter { it.start in a until b }.sumOf { it.km } }
+    var pick by remember(p.start, p.end) { mutableIntStateOf(-1) }
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(f(Units.d(if (pick < 0) km.sum() else km[pick]), 0), color = Ink, fontSize = 56.sp, letterSpacing = (-2).sp)
+        Text(" ${Units.dU}", color = Dim, fontSize = 20.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Spacer(Modifier.weight(1f))
+        if (pick >= 0) Text(p.parts[pick].first, color = Soft, fontSize = 15.sp, modifier = Modifier.padding(bottom = 12.dp))
+    }
+    val grow = remember(p.start, p.end) { Animatable(0f) }
+    LaunchedEffect(p.start, p.end) { grow.animateTo(1f, tween(700)) }
+    val top = max(1.0, km.max())
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        km.forEachIndexed { i, v ->
+            Column(Modifier.weight(1f).selectable(pick == i) { pick = if (pick == i) -1 else i }.semantics { contentDescription = "${p.parts[i].first}: ${Units.df(v)}" },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                    val h = max(3.dp.toPx(), (size.height * v / top).toFloat() * grow.value)
+                    drawRoundRect(if (v <= 0) Edge else if (pick < 0 || pick == i) Blue else Blue.copy(alpha = .35f),
+                        Offset(0f, size.height - h), Size(size.width, h), CornerRadius(6.dp.toPx().coerceAtMost(h / 2)))
+                }
+                Text(p.parts[i].first, color = if (pick == i) Ink else Dim, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+    val kwh = trips.sumOf { it.kwh }
+    Row {
+        Stat("Average", Units.ef(allPer100(trips)), Units.eShort, Modifier.weight(1.3f))
+        Stat("Energy", f(kwh), "kWh", Modifier.weight(1f))
+        Stat("Cost at home rate", "₹${rupees(kwh * tariff * 1.1)}", "", Modifier.weight(1f))
+    }
+    vsUsual(allPer100(trips), usual)?.let { (txt, _) -> Note(txt + ".") }
 }
 
 /** kWh/100km across all logged trips. */
 fun allPer100(trips: List<TripSummary>): Double {
     val km = trips.sumOf { it.km }
     return if (km >= 1) trips.sumOf { it.kwh } / km * 100 else Double.NaN
-}
-
-@Composable
-private fun WeekCard(trips: List<TripSummary>, usual: Double) = Panel("Last 7 days") {
-    val dayMs = 86_400_000L
-    val cal = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-    val start = cal.timeInMillis - 6 * dayMs
-    val days = (0..6).map { d -> trips.filter { it.start in (start + d * dayMs) until (start + (d + 1) * dayMs) } }
-    val week = days.flatten()
-    val weekAvg = allPer100(week)
-    Row {
-        Stat("Distance", f(Units.d(week.sumOf { it.km }), 0), Units.dU, Modifier.weight(1f), big = true)
-        Stat("Energy", f(week.sumOf { it.kwh }, 1), "kWh", Modifier.weight(1f), big = true)
-        Stat(Units.eU, Units.ef(weekAvg), "", Modifier.weight(1f), big = true)
-    }
-    val km = days.map { d -> d.sumOf { it.km } }
-    val grow = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { grow.animateTo(1f, tween(900)) }
-    Canvas(Modifier.fillMaxWidth().height(90.dp)) {
-        val w = size.width / 7; val top = max(1.0, km.max())
-        km.forEachIndexed { i, v ->
-            val h = (size.height * (v / top)).toFloat() * grow.value
-            drawRoundRect(CardC.copy(alpha = 0f), Offset(i * w + w * .2f, 0f), Size(w * .6f, size.height), CornerRadius(8f)); drawRoundRect(Edge, Offset(i * w + w * .2f, size.height - 3f), Size(w * .6f, 3f), CornerRadius(2f))
-            if (v > 0) drawRoundRect(Ink, Offset(i * w + w * .2f, size.height - h), Size(w * .6f, h), CornerRadius(8f))
-        }
-    }
-    Row { (0..6).forEach { d -> Text(SimpleDateFormat("EEE", Locale.getDefault()).format(Date(start + d * dayMs)).take(3), color = Dim, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
-    vsUsual(weekAvg, usual)?.let { (txt, _) -> Note("This week: ${txt.lowercase()}. Bars show distance per day.") }
 }
 
 /** Everything Kona Trips has logged, with regen turned into km at your average. */
@@ -151,27 +235,24 @@ fun partOfDay(t: Long) = when (Calendar.getInstance().apply { timeInMillis = t }
     in 5..11 -> "Morning drive"; in 12..16 -> "Afternoon drive"; in 17..20 -> "Evening drive"; else -> "Night drive"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripCard(t: TripSummary, usual: Double, onClick: () -> Unit) {
+private fun TripCard(t: TripSummary, tariff: Double, withDate: Boolean, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val route by produceState<List<Pair<Double, Double>>>(emptyList(), t.id) { value = withContext(Dispatchers.IO) { runCatching { TripStore.route(ctx, t.id) }.getOrDefault(emptyList()) } }
     val places by produceState<Pair<String, String>?>(null, t.id) { value = withContext(Dispatchers.IO) { TripStore.places(ctx, t.id) } }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardC).clickable(onClick = onClick).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RouteThumb(route, Ink, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(Bg))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardC).clickable(onClick = onClick).padding(14.dp)) {
+        RouteThumb(route, consColor(t.per100), Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)).background(Bg))
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a → $b" } ?: partOfDay(t.start),
-                color = Ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, maxLines = 1)
-            Text("${hm(t.start)} · ${Units.df(t.km)} · ${durFmt(t.minutes)}", color = Dim, fontSize = 13.sp)
-            vsUsual(t.per100, usual)?.let { (txt, _) -> Text(txt, color = Dim, fontSize = 13.sp) }
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(f(t.per100), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Light)
-            Text(Units.eU, color = Dim, fontSize = 11.sp)
-            Text("score ${t.score}", color = Dim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        Column(Modifier.weight(1f)) {
+            Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
+                color = Ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((if (withDate) SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(t.start)) else "") + "${hm(t.start)}, ${durFmt(t.minutes)}" +
+                if (t.socStart.isNaN() || t.socEnd.isNaN()) "" else ", ${t.socStart.roundToInt()} to ${t.socEnd.roundToInt()}%", color = Dim, fontSize = 14.sp)
+            FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOfNotNull(Units.df(t.km), if (t.per100.isNaN()) null else "${Units.ef(t.per100)} ${Units.eU}", "₹${rupees(t.kwh * tariff * 1.1)}",
+                    t.outdoorC.takeIf { !it.isNaN() }?.let { "${Units.deg(it)} out" }).forEach { Text(it, color = Soft, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            }
         }
     }
 }

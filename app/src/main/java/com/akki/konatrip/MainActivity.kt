@@ -45,7 +45,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -54,7 +53,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,9 +81,7 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Blue, onPrimary = Ink, background = Bg, surface = CardC, onSurface = Ink, secondaryContainer = Edge)) {
-                App()
-            }
+            KonaTheme { App() }
         }
     }
 }
@@ -140,6 +136,7 @@ fun App() {
                 2 -> { var edits by remember { mutableIntStateOf(0) }
                        val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }
                        ChargingScreen(ChargeLog.withLive(sessions, live.charge), remember { allPer100(TripStore.listCached(ctx)) }, live.charge != null,
+                           kw = -(live.car.powerKw ?: 0.0), battC = live.car.battMaxC,
                            onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
                 3 -> HealthScreen(live, car, savedAt)
                 4 -> MaintenanceScreen(car)
@@ -277,9 +274,9 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips 0.38 · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
+    Note("Kona Trips 0.39 · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
-    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app.")
+    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app. Typeface: Figtree, SIL Open Font License.")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("3D model on Sketchfab", color = Dim) }
     Spacer(Modifier.height(8.dp))
 }

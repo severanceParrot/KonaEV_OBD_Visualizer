@@ -186,6 +186,11 @@ object TripStore {
 
     fun csvFile(c: Context, id: Long) = File(dir(c), "$id.csv")
 
+    /** The car's undecoded replies during a trip, every 30 s, so readings we can't decode yet can be worked out from old drives. */
+    fun rawFile(c: Context, id: Long) = File(dir(c), "$id.raw")
+    fun logRaw(c: Context, id: Long, raws: Map<String, String>) = rawFile(c, id).appendText(
+        "${System.currentTimeMillis()}\n" + raws.entries.joinToString("") { "${it.key} -> ${it.value.replace("\r", " | ").replace("\n", " ")}\n" })
+
     fun samples(c: Context, id: Long): List<Sample> = trimIdleTail(rawSamples(c, id))
 
     /** Every logged sample, idle tail included. */
@@ -199,7 +204,7 @@ object TripStore {
     fun save(c: Context, id: Long, all: List<Sample>) {
         val s = trimIdleTail(all)
         val sum = summarize(id, s)
-        if (sum.km < 0.3) File(dir(c), "$id.csv").delete()
+        if (sum.km < 0.3) { File(dir(c), "$id.csv").delete(); rawFile(c, id).delete() }
         else File(dir(c), "$id.sum").writeText(sum.line())
     }
 
@@ -231,7 +236,7 @@ object TripStore {
     }
 
     fun delete(c: Context, id: Long) {
-        File(dir(c), "$id.route").delete(); File(dir(c), "$id.place").delete(); File(dir(c), "$id.stat").delete(); File(dir(c), "$id.csv").delete(); File(dir(c), "$id.sum").delete() }
+        rawFile(c, id).delete(); File(dir(c), "$id.route").delete(); File(dir(c), "$id.place").delete(); File(dir(c), "$id.stat").delete(); File(dir(c), "$id.csv").delete(); File(dir(c), "$id.sum").delete() }
 
     /** Finishes trips left half-written if the app was killed mid-drive. */
     fun recover(c: Context) {
@@ -307,6 +312,9 @@ object Prefs {
     /** ₹ per kWh from the wall. GUESS 8 until Akki gives the real tariff. */
     fun tariff(c: Context) = p(c).getFloat("tariff", 8f).toDouble()
     fun setTariff(c: Context, v: Double) = p(c).edit().putFloat("tariff", v.toFloat()).apply()
+    /** Battery % at which a watched charge sends an alert. */
+    fun chargeAlert(c: Context) = p(c).getInt("chargeAlert", 80)
+    fun setChargeAlert(c: Context, v: Int) = p(c).edit().putInt("chargeAlert", v).apply()
     /** Which Android Auto page was showing last (0-3). */
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()

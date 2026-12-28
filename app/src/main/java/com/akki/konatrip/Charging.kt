@@ -63,7 +63,8 @@ data class ChargeSession(
 }
 
 @Composable
-fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
+fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false,
+                   kw: Double = Double.NaN, battC: Int? = null, still: Boolean = false, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
     var editing by remember { mutableStateOf<ChargeSession?>(null) }
     var open by remember { mutableStateOf<ChargeSession?>(null) }
     editing?.let { e -> EditCharge(e, { editing = null }) { onEdit(it); open = it; editing = null } }
@@ -76,11 +77,14 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
         return
     }
     val month = sessions.filter { it.end > System.currentTimeMillis() - 30 * 86_400_000L }
+    val now = sessions.firstOrNull().takeIf { charging }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC, still) { open = now } }
         item {
-            Header("Charging", if (month.isEmpty()) "Every charge is logged here" else
+            if (now == null) Header("Charging", if (month.isEmpty()) "Every charge is logged here" else
                 "Last 30 days · ${month.size} ${if (month.size == 1) "charge" else "charges"} · ${month.sumOf { it.kwh }.let { f(it, if (it < 10) 1 else 0) }} kWh" +
                     month.mapNotNull { it.price }.takeIf { it.isNotEmpty() }?.let { " · ₹${rupees(it.sum())}" }.orEmpty())
+            else Text("Before this", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
         }
         // running cost: only charges with a price entered count
         val paid = sessions.filter { it.price != null }
@@ -93,12 +97,13 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
                 Note("From ${paid.size} of ${sessions.size} ${if (sessions.size == 1) "charge" else "charges"} with a price. Tap a charge to add its price.")
             }
         }
-        val last = sessions.firstOrNull()
-        if (last == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } }
+        val done = if (now != null) sessions.drop(1) else sessions
+        val last = done.firstOrNull()
+        if (last == null) { if (now == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } } }
         else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) } }
-        if (sessions.size > 1) {
-            item { Text("HISTORY", color = Dim, fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp)) }
-            items(sessions.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it, per100) } }
+        if (done.size > 1) {
+            item { Text("Earlier", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
+            items(done.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it, per100) } }
         }
     }
 }
@@ -166,8 +171,8 @@ private fun PlugGlyph(dc: Boolean, tint: Color, modifier: Modifier) = Canvas(mod
 private fun shortDay(t: Long) = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(t))
 
 /** Charging colours: green for AC, blue for DC fast charging. */
-val ChargeGreen = Color(0xFF3DDC84)
-val ChargeBlue = Color(0xFF4C9BFF)
+val ChargeGreen = Green
+val ChargeBlue = Color(0xFF38BDFF)
 
 /**
  * Charge history, newest last in filesDir/charges.csv: start,end,socFrom,socTo,kwh,peakKw,live.
@@ -407,7 +412,7 @@ fun rupees(v: Double): String = java.text.NumberFormat.getIntegerInstance(java.u
 private fun Tile(label: String, value: String, unit: String, modifier: Modifier, color: Color = Ink) = Column(
     modifier.clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 14.dp),
 ) {
-    Text(label.uppercase(), color = Dim, fontSize = 11.sp, letterSpacing = 1.5.sp)
+    Text(label, color = Dim, fontSize = 13.sp)
     Row(verticalAlignment = Alignment.Bottom) {
         Text(value, color = color, fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1)
         if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))

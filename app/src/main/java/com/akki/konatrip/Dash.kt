@@ -7,7 +7,11 @@ import kotlin.math.roundToInt
 class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, val tally: Tally?,
            val now: Long = System.currentTimeMillis(), val tariff: Double = 8.0) {
     val soc get() = car.socDisplay ?: car.socBms
-    val per100 = recentPer100(listOfNotNull(live.trip?.takeIf { live.recording }) + trips) // same as range everywhere
+    /** Your recent driving, moved by today's temperature and how this trip is going. Same everywhere range is shown. */
+    val prediction = predict(trips, live.trip?.takeIf { live.recording }, car.outdoorC)
+    val per100 = prediction.per100
+    /** What moved the range most, e.g. "Faster driving −9 km"; null when it's about your usual. */
+    val rangeWhy get() = soc?.let { prediction.why(kwhLeft(it, car.soh)) }
     val rangeKm get() = soc?.let { kwhLeft(it, car.soh) / per100 * 100 }
     /** This trip while recording, else the last one. */
     val trip get() = live.trip?.takeIf { live.recording } ?: trips.firstOrNull()

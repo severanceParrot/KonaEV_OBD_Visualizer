@@ -1,6 +1,25 @@
 package com.akki.konatrip
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,26 +42,59 @@ import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Black and white, like the Tesla app. Colour is reserved: Blue for the one primary action,
-// Amber for "check this", Red for a real problem. Everything else is white or grey.
-val Bg = Color(0xFF000000)
-val CardC = Color(0xFF141414)
-val Edge = Color(0xFF2B2B2B)
-val Ink = Color(0xFFF5F5F5)
-val Dim = Color(0xFF8A8A8A)
-val Soft = Color(0xFFB5B5B5) // second data series
+// Dark, with colour by area: green = energy and charging, blue = driving, orange = care and warnings.
+// White carries the figures; grey the labels.
+val Bg = Color(0xFF0B0D11)
+val CardC = Color(0xFF171A1F)
+val Edge = Color(0xFF2B3038)
+val Ink = Color(0xFFF4F6F8)
+val Dim = Color(0xFF98A0AB)
+val Soft = Color(0xFFBCC4CE) // second data series
 val Accent = Ink             // "good" is just white
-val Blue = Color(0xFF3E6AE1)
-val Amber = Color(0xFFE5A93B)
-val Red = Color(0xFFE5484D)
+val Blue = Color(0xFF5B9BFF)
+val Green = Color(0xFF2EE59D)
+val Amber = Color(0xFFFF9142)
+val Red = Color(0xFFFF5A5F)
 
-/** Efficiency numbers stay white; the number itself carries the meaning. */
-fun consColor(v: Double): Color = if (v.isNaN()) Dim else Ink
+val Figtree = FontFamily(
+    Font(R.font.figtree_regular, FontWeight.Light), // no light cut bundled: big figures use regular
+    Font(R.font.figtree_regular, FontWeight.Normal), Font(R.font.figtree_medium, FontWeight.Medium),
+    Font(R.font.figtree_semibold, FontWeight.SemiBold), Font(R.font.figtree_semibold, FontWeight.Bold),
+)
+
+/** The app's colours and typeface, for the app and the screenshot tests. */
+@Composable
+fun KonaTheme(content: @Composable () -> Unit) = MaterialTheme(
+    darkColorScheme(primary = Blue, onPrimary = Bg, background = Bg, surface = CardC, onSurface = Ink, secondaryContainer = Edge),
+) {
+    // same width for every digit, so live figures don't jitter
+    CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = Figtree, fontFeatureSettings = "tnum", letterSpacing = 0.sp), content = content)
+}
+
+/** Efficiency as a colour: blue when frugal (9 kWh/100 km), through to orange when heavy (18). */
+fun consColor(v: Double): Color = if (v.isNaN()) Dim else lerp(Blue, Amber, ((v - 9) / 9).coerceIn(0.0, 1.0).toFloat())
+
+/** A row of choices, one selected, with the thumb sliding between them. */
+@Composable
+fun Segments(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val at by animateFloatAsState(selected.toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "segment")
+    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).background(CardC).padding(4.dp)) {
+        val w = maxWidth / options.size
+        Box(Modifier.offset { IntOffset((w * at).roundToPx(), 0) }.width(w).fillMaxHeight().clip(RoundedCornerShape(11.dp)).background(Ink))
+        Row(Modifier.fillMaxHeight()) {
+            options.forEachIndexed { i, o ->
+                Box(Modifier.weight(1f).fillMaxHeight().selectable(i == selected, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
+                    Text(o, color = if (i == selected) Bg else Soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
+    }
+}
 
 fun f(v: Double?, d: Int = 1): String = if (v == null || v.isNaN()) "–" else "%.${d}f".format(v)
 fun f(v: Int?): String = v?.toString() ?: "–"
 fun dateFmt(t: Long): String = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(t))
-fun durFmt(min: Double): String = if (min < 60) "${min.roundToInt()} min" else "${(min / 60).toInt()} h ${(min % 60).roundToInt()} min"
+fun durFmt(min: Double): String = min.roundToInt().let { if (it < 60) "$it min" else "${it / 60} h ${it % 60} min" }
 
 @Composable
 fun Header(title: String, sub: String? = null) = Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
@@ -51,8 +103,8 @@ fun Header(title: String, sub: String? = null) = Column(Modifier.padding(top = 8
 }
 
 @Composable
-fun Panel(title: String? = null, content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).padding(18.dp),
+fun Panel(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardC).padding(18.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
 ) {
     if (title != null) Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -73,8 +125,8 @@ fun Stat(label: String, value: String, unit: String = "", modifier: Modifier = M
 fun Note(text: String) = Text(text, color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
 
 @Composable
-fun Chip(text: String, color: Color, modifier: Modifier = Modifier) = Text(
-    text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-    modifier = modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = .14f)).padding(horizontal = 10.dp, vertical = 4.dp),
+fun Chip(text: String, color: Color, modifier: Modifier = Modifier, big: Boolean = false) = Text(
+    text, color = color, fontSize = if (big) 14.sp else 12.sp, fontWeight = FontWeight.SemiBold,
+    modifier = modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = .14f)).padding(horizontal = if (big) 16.dp else 10.dp, vertical = if (big) 12.dp else 4.dp),
 )
 

@@ -235,7 +235,7 @@ private fun ChargeSection(snap: Snap, trips: List<TripSummary>, charging: Boolea
         if (after.sumOf { it.km } < 0.5) return@let null // nothing driven yet: the plain range line says more
         "Since last charge  ${Units.df(after.sumOf { it.km }, 0)} · ${f(after.sumOf { it.kwh }, 1)} kWh · ${soc?.let { (top - it).coerceAtLeast(0.0).roundToInt() } ?: "–"}% used"
     }
-    Text(if (soc == null) "Connect once to read the battery level" else since ?: "At your recent ${Units.ef(snap.per100)} ${Units.eU}",
+    Text(if (soc == null) "Connect once to read the battery level" else listOfNotNull(snap.rangeWhy, since ?: "At ${Units.ef(snap.per100)} ${Units.eU}").joinToString("\n"),
         color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
 }
 

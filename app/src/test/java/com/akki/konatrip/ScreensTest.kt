@@ -1,7 +1,5 @@
 package com.akki.konatrip
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,7 +35,7 @@ class ScreensTest {
     }
 
     private fun shot(name: String, ui: @Composable () -> Unit) = captureRoboImage("build/outputs/roborazzi/$name.png") {
-        MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Bg, background = Bg, surface = CardC, onSurface = Ink)) { ui() }
+        KonaTheme { ui() }
     }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1500dp-xxhdpi")
@@ -71,6 +69,8 @@ class ScreensTest {
         samples.forEach { w.add(it.copy(t = 1_764_000_000_000 + it.t)) }
         w.finish()
         shot("trip_detail_full") { TripDetail(TripStore.list(ctx).first()) {} }
+        shot("trip_graphs") { TripDetail(TripStore.list(ctx).first(), startTab = 1) {} }
+        shot("trip_data") { TripDetail(TripStore.list(ctx).first(), startTab = 2) {} }
     }
 
     @Test fun setup() = shot("setup") { SetupScreen() }
@@ -85,6 +85,8 @@ class ScreensTest {
             ChargeSession(now - 7 * d - 9 * h, now - 7 * d - h, 48.0, 95.0, 18.6, null, false),
         )
         shot("charging") { ChargingScreen(s, 13.5) }
+        shot("charging_live") { ChargingScreen(listOf(ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)) + s.drop(1), 12.2, charging = true, kw = 7.0, battC = 29, still = true) }
+        shot("charging_fast") { ChargingScreen(listOf(ChargeSession(now - 14 * 60_000, now, 41.0, 62.4, 8.2, 38.0, true)) + s.drop(1), 12.2, charging = true, kw = 36.0, battC = 34, still = true) }
     }
 
     /** A DC fast charge watched live, with the phone away for 8 minutes in the middle (a break in the curves). */
@@ -140,7 +142,7 @@ class ScreensTest {
     fun maintenanceVisit() { maintenanceData(); shot("maintenance_visit") { MaintenanceScreen(car, startPart = 2, startOpen = 7) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h2400dp-xxhdpi")
-    fun tripsSpeed() { maintenanceData(); shot("trips_speed") { TripsScreen(LiveState()) {} } }
+    fun tripsSpeed() { maintenanceData(); shot("trips_month") { TripsScreen(LiveState(), startView = 2) {} }; shot("trips_year") { TripsScreen(LiveState(), startView = 3) {} } }
 
     @Test fun app() { maintenanceData(); shot("app") { App() } }
 
@@ -183,7 +185,7 @@ class ScreensTest {
             shot("trip_detail_imperial") { TripDetail(TripStore.list(ctx).first()) {} }
             Dash.setPhone(ctx, myPhone)
             captureRoboImage("build/outputs/roborazzi/home_imperial.png") {
-                MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Bg, background = Bg, surface = CardC, onSurface = Ink)) {
+                KonaTheme {
                     HomeScreen(LiveState(), car, System.currentTimeMillis()) {} }
             }
         } finally { Units.dist = Units.Dist.KM; Units.temp = Units.Temp.C; Units.eff = Units.Eff.KWH100; Units.press = Units.Press.PSI }

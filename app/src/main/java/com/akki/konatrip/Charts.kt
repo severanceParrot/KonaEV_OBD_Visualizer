@@ -185,7 +185,7 @@ fun EnergyBars(bars: List<Double>, avg: Double, xMax: Double, cursor: Float?, on
         bars.forEachIndexed { k, v ->
             if (v.isNaN()) return@forEachIndexed
             val y0 = y(0.0); val y1 = y(v)
-            drawRoundRect(if (v < 0) Soft else Ink, Offset(left + k * bw + bw * .14f, minOf(y0, y1)), Size(bw * .72f, abs(y1 - y0).coerceAtLeast(2f)), CornerRadius(3f))
+            drawRoundRect(if (v < 0) Green else consColor(v), Offset(left + k * bw + bw * .14f, minOf(y0, y1)), Size(bw * .72f, abs(y1 - y0).coerceAtLeast(2f)), CornerRadius(3f))
         }
         drawLine(Dim, Offset(left, y(0.0)), Offset(size.width, y(0.0)), 1.5f)
         if (!avg.isNaN()) {

@@ -91,6 +91,14 @@ class TripService : Service() {
 
     private fun nap(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) { }
 
+    private fun chargeAlert(soc: Double) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("charge", "Charge alert", NotificationManager.IMPORTANCE_HIGH))
+        nm.notify(90, Notification.Builder(this, "charge").setContentTitle("Kona at ${soc.toInt()}%")
+            .setContentText("Your charge reached the level you set.").setSmallIcon(R.drawable.ic_bolt).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+    }
+
     private fun loop() {
         TripStore.recover(this)
         var car = CarData()
@@ -106,6 +114,7 @@ class TripService : Service() {
         var prevSample: Sample? = null
         var chg: ChargeSession? = null; var lastChg = 0L
         var seenAt = 0L
+        var alerted = 0L // start of the charge whose alert has gone out
         var inflowSince = 0L // since when power has been flowing into the battery without a break
         fun endChargeIfStale(now: Long) { if (chg != null && now - lastChg > 60_000) { ChargeLog.add(this, chg!!); chg = null } }
         fun closeTripIfStale(now: Long) {
@@ -166,6 +175,8 @@ class TripService : Service() {
                                 chg = ChargeLog.track(chg, car.socDisplay!!, inKw, now)
                                 ChargeLog.record(this, chg!!.start, now, car.socDisplay!!, inKw, car.battMinC, car.battMaxC)
                                 lastChg = now
+                                val at = Prefs.chargeAlert(this)
+                                if (chg!!.socFrom < at && chg!!.socTo >= at && alerted != chg!!.start) { alerted = chg!!.start; chargeAlert(chg!!.socTo) }
                             }
                             if (trip != null && (still > 600_000 || (still > 120_000 && abs(n(car.powerKw)) < 0.15))) {
                                 trip?.finish(); trip = null; parked = true
@@ -185,7 +196,9 @@ class TripService : Service() {
                         }
                         if (ok && now - lastSave > 5_000) { CarStore.save(this, car); lastSave = now }
                         if (ok && now - seenAt > 5_000) car.socDisplay?.let { ChargeLog.seen(this, it, now, chg != null); seenAt = now }
-                        if (now - lastDump > 30_000) { TripStore.dumpRaw(this, raws); lastDump = now }
+                        if (now - lastDump > 30_000) {
+                            TripStore.dumpRaw(this, raws); trip?.let { TripStore.logRaw(this, it.id, raws) }; lastDump = now
+                        }
                     }
                 }
             } catch (e: Exception) {

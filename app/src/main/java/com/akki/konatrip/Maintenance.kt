@@ -252,7 +252,7 @@ fun MaintenanceScreen(car: CarData, startPart: Int = 0, startOpen: Long? = null)
             }
             if (part > 0) Spacer(Modifier.height(72.dp))
         }
-        if (part > 0 && open == null) Text("+ Add", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+        if (part > 0 && open == null) Text("+ Add", color = Bg, fontSize = 15.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(16.dp)).background(Blue)
                 .clickable { editing = newEntry(if (part == 1) "rotation" else "service", odo, log) }.padding(horizontal = 18.dp, vertical = 14.dp))
     }
@@ -273,17 +273,6 @@ private fun newEntry(kind: String, odo: Int?, log: List<LogEntry>): LogEntry {
 }
 
 private fun ordinal(n: Int) = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
-
-@Composable
-fun Segments(names: List<String>, sel: Int, pick: (Int) -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardC).padding(4.dp),
-) {
-    names.forEachIndexed { i, n ->
-        Text(n, color = if (i == sel) Ink else Dim, fontSize = 14.sp, fontWeight = if (i == sel) FontWeight.Medium else FontWeight.Normal,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (i == sel) Edge else Color.Transparent).clickable { pick(i) }.padding(vertical = 9.dp))
-    }
-}
 
 @Composable
 private fun Row2(title: String, sub: String, right: String, onClick: (() -> Unit)? = null) = Row(
@@ -702,7 +691,7 @@ private fun SpeedBars(per: List<Double>, km: DoubleArray, fullKwh: Double) {
             val cx = left + col * (i + .5f); val w = col * .72f
             val faint = km[i] < 10
             if (!v.isNaN()) {
-                drawRoundRect(Ink.copy(alpha = if (faint) .35f else 1f), Offset(cx - w / 2, y(v)), androidx.compose.ui.geometry.Size(w, base - y(v)),
+                drawRoundRect(consColor(v).copy(alpha = if (faint) .35f else 1f), Offset(cx - w / 2, y(v)), androidx.compose.ui.geometry.Size(w, base - y(v)),
                     androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
                 center(f(v), cx, y(v) - 6.dp.toPx(), if (faint) dim else ink)
             }

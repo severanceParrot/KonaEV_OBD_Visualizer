@@ -105,7 +105,7 @@ private fun Insights.carTiles(): List<Tile> {
     return listOfNotNull(
         Tile(Glyph("battery", ((soc ?: 0.0) / 100).toFloat()), soc?.let { "${it.roundToInt()} %" } ?: "––",
             "Battery · " + when { snap.live.charge != null -> "charging"; snap.ready -> "ready"; else -> "parked" }),
-        Tile(Glyph("road"), snap.rangeKm?.let { km(it) } ?: "––", "Range"),
+        Tile(Glyph("road"), snap.rangeKm?.let { km(it) } ?: "––", snap.rangeWhy ?: "Range"),
         soc?.takeIf { it > 20 }?.let { Tile(Glyph("low"), km(kwhLeft(it - 20, car.soh) / snap.per100 * 100), "Before 20 %") },
         rangeAt(lo)?.let { a -> rangeAt(hi)?.let { b -> Tile(Glyph("gauge", 0.5f), "+${km(a - b)}", "At a steady ${Units.spd(lo).roundToInt()}") } },
         car.outdoorC?.let { Tile(Glyph("therm"), Units.deg(it), "Outside") },
