@@ -115,7 +115,7 @@ fun App() {
                     .forEachIndexed { i, (label, icon) ->
                         NavigationBarItem(
                             selected = tab == i && open == null && !designing, onClick = { tab = i; open = null; designing = false },
-                            icon = { Icon(icon, label) }, label = { Text(label, maxLines = 1, softWrap = false) },
+                            icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = Ink, indicatorColor = Color.Transparent, unselectedIconColor = Dim.copy(alpha = .6f), unselectedTextColor = Dim.copy(alpha = .6f), selectedTextColor = Ink),
                         )
                     }
