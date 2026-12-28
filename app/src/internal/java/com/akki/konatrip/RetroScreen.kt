@@ -37,7 +37,7 @@ class RetroCarService : CarAppService() {
 }
 
 /**
- * Drive, Energy and Car, changed by swiping or the ‹ › buttons (they hide after a few seconds); the last one is
+ * Drive, Energy, Car and Battery, changed by swiping or the ‹ › buttons (they hide after a few seconds); the last one is
  * remembered. Charging joins them, and comes up by itself, while the car charges.
  */
 class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
@@ -46,7 +46,7 @@ class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var card = Rect() // split screen: our half, widest seen (the buttons may take a bite out of it while they show)
     private val art = RetroArt(c.assets)
     private var start = 0L
-    private var page = Prefs.aaPage(c).coerceIn(0, RetroArt.CAR)
+    private var page = Prefs.aaPage(c).coerceIn(0, RetroArt.BATTERY)
     private var from = page
     private var dir = 1
     private var movedAt = -9f
@@ -61,7 +61,10 @@ class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
     @Volatile private var tally: Tally? = null
     @Volatile private var aux: Double? = null
     @Volatile private var bars: List<Double?> = emptyList()
+    @Volatile private var log = RetroData.Log()
     @Volatile private var loading = false
+    private var past: RetroData.Log? = null // from the last trips and charges, read when the screen opens
+    private var home: Sample? = null
     private var barsAt = 0L
     private var tallyAt = 0L
 
@@ -97,12 +100,12 @@ class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
 
     private fun go(by: Int) {
         if (t - movedAt < 0.35f) return // one swipe gives scroll and fling events; take the first
-        show((page + by).mod(if (charging) RetroArt.CHARGE + 1 else RetroArt.CAR + 1), by)
+        show((page + by).mod(if (charging) RetroArt.CHARGE + 1 else RetroArt.BATTERY + 1), by)
     }
     private fun show(to: Int, by: Int) {
         if (to == page) return
         from = page; page = to; dir = by; movedAt = t
-        if (to <= RetroArt.CAR) Prefs.setAaPage(carContext, to)
+        if (to <= RetroArt.BATTERY) Prefs.setAaPage(carContext, to)
     }
 
     // Hosts send drags as scrolls (positive = finger going left) and quick flicks as flings; either turns the page.
@@ -137,18 +140,39 @@ class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
         readyAt = if (!s.ready) 0L else readyAt.takeIf { it > 0 } ?: now
         if (!loading && now - barsAt > 15_000) {
             loading = true; barsAt = now
-            val id = s.trip?.id; val slow = now - tallyAt > 60_000
+            val trip = s.trip; val slow = now - tallyAt > 60_000
             if (slow) tallyAt = now
             thread {
                 try {
-                    bars = id?.let { RetroData.bars(TripStore.rawSamples(carContext, it), RetroData.window) } ?: emptyList()
+                    val now = trip?.let { TripStore.rawSamples(carContext, it.id) } ?: emptyList()
+                    bars = RetroData.bars(now, RetroData.window)
+                    val old = past ?: history(s.trips).also { past = it }
+                    log = RetroData.Log(trip?.let { RetroData.backKm(now, it.km, home) }, home != null, RetroData.sagMv(now) ?: old.sagMv, old.leaks, old.bestPsi, old.capacity, old.parkedPct, old.fastRate, old.curves)
                     if (slow) sinceCharge(carContext, car)?.let { (a, b) -> tally = a; b?.let { aux = it } }
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
         }
-        data = RetroData.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000)
+        data = RetroData.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
         if (on != charging) { charging = on; if (on) show(RetroArt.CHARGE, 1) else { art.freeCharge(); if (page == RetroArt.CHARGE) show(RetroArt.DRIVE, -1) } }
+    }
+
+    /** What the last 25 trips and 20 charges say; a second or two of reading. */
+    private fun history(trips: List<TripSummary>): RetroData.Log {
+        val psi = ArrayList<Pair<Long, List<Double>>>(); val ends = ArrayList<Sample>(); var sag: Double? = null
+        for (t in trips.take(25)) runCatching {
+            val all = TripStore.rawSamples(carContext, t.id)
+            all.firstOrNull { !it.psi.isNaN() }?.let { psi += t.start to it.tp }
+            all.filter { !it.lat.isNaN() }.let { if (it.isNotEmpty()) { ends += it.first(); ends += it.last() } }
+            if (sag == null) sag = RetroData.sagMv(all)
+        }
+        home = RetroData.home(ends)
+        val charges = ChargeLog.list(carContext); val seen = charges.filter { !it.live }.take(20).map { it to ChargeLog.readings(carContext, it) }
+        val caps = seen.mapNotNull { RetroData.capacity(it.second) }.take(3).sorted()
+        val fast = charges.filter { it.dc && it.price != null && it.kwh > 1 }
+        return RetroData.Log(null, home != null, sag, RetroData.leaks(psi), psi.maxOfOrNull { it.second.average() }, caps.getOrNull(caps.size / 2), RetroData.parkedPct(trips, charges),
+            if (fast.isEmpty()) null else fast.sumOf { it.price!! } / fast.sumOf { it.kwh },
+            seen.groupBy { it.first.dc }.mapValues { (_, l) -> RetroData.curve(l.flatMap { it.second }) })
     }
 
     private fun draw() {
@@ -161,6 +185,6 @@ class RetroScreen(c: CarContext) : Screen(c), SurfaceCallback {
         // width, and stop above the host's bottom bar.
         val area = if (isSplit(visible)) card else Rect(0, 0, sc.width, if (visible.isEmpty) sc.height else visible.bottom)
         val canvas = runCatching { sf.lockHardwareCanvas() }.getOrNull() ?: return
-        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) 4 else 3, data) } finally { sf.unlockCanvasAndPost(canvas) }
+        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) 5 else 4, data) } finally { sf.unlockCanvasAndPost(canvas) }
     }
 }

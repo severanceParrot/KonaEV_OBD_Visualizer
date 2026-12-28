@@ -16,6 +16,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.min
@@ -23,49 +24,145 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** What the drawn car screen shows, worked out from the car's readings; null = not read. Distances km, use kWh/100 km. */
+/**
+ * What the drawn car screen shows: not what the dash already does (speed, charge, range), but what it means for you.
+ * Worked out from the car's readings and your own trips; null = can't be said yet. Distances km, use kWh/100 km.
+ */
 class RetroData(
     val linked: Boolean = false, val kmh: Double? = null, val kw: Double? = null, val soc: Double? = null,
-    val rangeKm: Double? = null, val why: String? = null,
-    val tripNow: Boolean = false, val tripKm: Double? = null, val per100: Double? = null, val usual: Double? = null,
-    val bars: List<Double?> = emptyList(), val uses: List<Pair<String, Double>> = emptyList(),
-    val tyres: List<Tyre>? = null, val settling: Boolean = false, val battC: Double? = null, val outC: Double? = null, val inC: Double? = null,
+    val usual: Double? = null, val kwh: Double? = null, val aux: Double = Insights.AUX_GUESS,
+    /** Predicted range against what your usual driving would give, and the main reason. */
+    val vsKm: Double? = null, val why: String? = null,
+    /** The last drive is over: [vsKm] is what it saved or cost against your usual. */
+    val done: Boolean = false,
+    /** Charge left if you headed home now, or (home not known yet) back to where this drive began. */
+    val backSoc: Double? = null, val toHome: Boolean = false, val days: Double? = null,
+    val bars: List<Double?> = emptyList(), val moves: List<Pair<String, Double?>> = emptyList(),
+    val tyres: List<Tyre>? = null, val settling: Boolean = false,
+    val softKm: Double? = null,
+    val cells: List<Double> = emptyList(), val fastKw: Double? = null, val log: Log = Log(),
+    val homeCost: Double? = null, val fastCost: Double? = null, // ₹ a km
     val charge: Charge? = null,
 ) {
-    class Tyre(val psi: Double, val c: Double, val low: Boolean)
-    class Charge(val dc: Boolean, val kw: Double, val addedKm: Double, val to80: Int?, val to100: Int?, val at80: String, val at100: String)
+    /** [week] = psi lost a week against the other three (so weather cancels out); null = not enough trips yet. */
+    class Tyre(val psi: Double, val low: Boolean, val week: Double?) {
+        val leaking get() = week != null && week >= LEAK
+        val days get() = if (leaking) ((psi - Insights.LOW_PSI) / week!! * 7).coerceAtLeast(0.0) else null
+    }
+    /** [stop] = where charging on stops being worth the wait; [vsKw] = power against your past charges at this level. */
+    class Charge(val dc: Boolean, val days: Double?, val perHour: Double?, val cost: Double?, val stop: Int, val ready: String?, val rest: Int?, val vsKw: Double?, val limit: String)
+    /** What needs the trip and charge files: read off the main thread, now and then. */
+    class Log(val backKm: Double? = null, val toHome: Boolean = false, val sagMv: Double? = null, val leaks: List<Double?> = emptyList(), val bestPsi: Double? = null,
+        val capacity: Double? = null, val parkedPct: Double? = null, val fastRate: Double? = null, val curves: Map<Boolean, Map<Int, Double>> = emptyMap())
+
+    /** Range left (km) if you held [kmh]; an estimate from air, tyres and climate. */
+    fun rangeAt(kmh: Double) = kwh?.let { it / Insights.steadyPer100(kmh, aux) * 100 }
 
     companion object {
         const val BARS = 32
+        const val LEAK = .3 // psi a week; less than this is within what the sensors wander (0.2 psi steps)
+        const val DC_KW = 44.0 // the most this battery takes from a fast charger (ev-database.org)
         /** How much road the consumption graph covers: 10 km, or 6 miles. */
         val window get() = if (Units.mi) 6 * Units.MI else 10.0
 
-        fun of(s: Snap, aux: Double?, bars: List<Double?>, settling: Boolean): RetroData {
-            val car = s.car; val trip = s.trip
-            val usual = allPer100(s.trips.filter { it.id != trip?.id && it.km >= 1 })
+        fun of(s: Snap, aux: Double?, bars: List<Double?>, settling: Boolean, log: Log = Log()): RetroData {
+            val car = s.car; val now = s.live.trip?.takeIf { s.live.recording }; val soc = s.soc
+            val p = s.prediction; val known = s.trips.any { it.km >= 1 }
+            val kwh = soc?.let { kwhLeft(it, car.soh) }
+            fun km(kwh: Double) = kwh / p.usual * 100
+            // what one reason adds to the range, the way Prediction.why counts it
+            fun reason(r: RangeReason?) = if (r == null || kwh == null) null else kwh / p.per100 * 100 - kwh / (p.per100 - r.per100) * 100
+            val weather = p.reasons.firstOrNull { it.name.startsWith("At ") }; val drive = p.reasons.firstOrNull { it !== weather }
+            val last = s.trips.firstOrNull().takeIf { now == null && it != null && it.km >= 1 }; val others = s.trips.filter { it.id != last?.id && it.km >= 1 }
+            val vs = if (last != null) allPer100(others).takeIf { !it.isNaN() }?.let { (1 - last.per100 / it) * last.km } else kwh?.takeIf { known }?.let { it / p.per100 * 100 - km(it) }
+            fun rate(perKwh: Double) = perKwh * p.usual / 100
+            val day = perDay(s.trips, s.now)
             val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
-            return RetroData(s.ready, s.live.kmh.takeIf { s.ready }, s.live.car.powerKw, s.soc, s.rangeKm, s.rangeWhy,
-                s.live.recording && s.live.trip != null, trip?.km, trip?.per100?.takeIf { !it.isNaN() }, usual.takeIf { !it.isNaN() },
-                bars, if (s.ready) uses(s.live.kmh ?: 0.0, s.live.car.powerKw, aux ?: Insights.AUX_GUESS) else emptyList(),
-                car.tyres?.takeIf { it.size >= 4 }?.let { t -> t.take(4).mapIndexed { i, (psi, c) ->
+            return RetroData(s.ready, s.live.kmh.takeIf { s.ready }, s.live.car.powerKw, soc, p.usual.takeIf { known }, kwh, aux ?: Insights.AUX_GUESS,
+                vs, if (last != null) causeOf(last, others, (vs ?: 0.0) < 0) else p.reasons.maxByOrNull { abs(it.per100) }?.name?.takeIf { vs != null && abs(vs) >= 2 }, last != null,
+                log.backKm?.takeIf { now != null && soc != null }?.let { (soc!! - it * p.per100 / kwhLeft(100.0, car.soh)).coerceAtLeast(0.0) }, log.toHome,
+                if (kwh == null || day == null || soc == null) null else (kwhLeft(soc - 20, car.soh) / p.per100 * 100 / day).coerceAtLeast(0.0),
+                bars, listOf(
+                    "How you're driving" to reason(drive),
+                    "Weather" to reason(weather),
+                    "Hills so far" to now?.let { -km(hillKwh(it.climbM - it.descentM)) }?.takeIf { it.isFinite() },
+                    "Braking gave back" to now?.let { km(it.regenKwh) },
+                    "Climate, each hour" to aux?.let { -km(it) },
+                ),
+                car.tyres?.takeIf { it.size >= 4 }?.let { t -> t.take(4).mapIndexed { i, (psi, _) ->
                     val rest = t.take(4).filterIndexed { j, _ -> j != i }.map { it.first }.average()
-                    Tyre(psi, c.toDouble(), psi < Insights.LOW_PSI || rest - psi >= 3) } },
-                settling, car.battMaxC?.toDouble(), car.outdoorC, car.indoorC,
+                    Tyre(psi, psi < Insights.LOW_PSI || rest - psi >= 3, log.leaks.getOrNull(i)) } },
+                settling, log.bestPsi?.let { best -> car.tyres?.map { it.first }?.average()?.let { reason(RangeReason("", pressureKwh(Insights.ROLL, it, best))) } }?.takeIf { !it.isNaN() },
+                car.cells.filterNotNull(), car.maxRegenKw?.takeIf { it > 0 }?.coerceAtMost(DC_KW), log, rate(s.tariff * 1.1), log.fastRate?.let(::rate),
                 s.live.charge?.let { c ->
-                    val kw = -(s.live.car.powerKw ?: 0.0); val now = s.soc ?: c.socTo
-                    fun left(to: Double) = Insights.minutesToCharge(now, kw, c.dc, to)
-                    fun at(m: Int?) = m?.let { " at " + clock.format(java.util.Date(s.now + it * 60_000L)) } ?: ""
-                    Charge(c.dc, kw, c.rangeKm(allPer100(s.trips).takeIf { !it.isNaN() } ?: s.per100), left(80.0), left(100.0), at(left(80.0)), at(left(100.0)))
+                    val kw = -(s.live.car.powerKw ?: 0.0); val at = soc ?: c.socTo; val curve = log.curves[c.dc]
+                    val stop = if (c.dc && curve != null) stopAt(curve) else 80
+                    val first = Insights.minutesToCharge(at, kw, c.dc, stop.toDouble()); val full = Insights.minutesToCharge(at, kw, c.dc, 100.0)
+                    val most = car.maxRegenKw?.takeIf { it > 0 }
+                    Charge(c.dc, day?.let { km(c.kwh) / it }, km(kw).takeIf { kw > .5 }, if (c.dc) log.fastRate?.let { c.kwh * it } else c.kwh * s.tariff * 1.1,
+                        stop, (first ?: full)?.let { clock.format(java.util.Date(s.now + it * 60_000L)) }, full?.minus(first ?: 0),
+                        curve?.get((at / 5).toInt())?.let { kw - it }.takeIf { kw > .5 },
+                        if (!c.dc) (if (kw > 6.3) "Car's own charger is flat out" else "The plug is the limit")
+                        else if (most == null) "Fast charging" else if (most > maxOf(kw, 1.0) * 1.25 && kw < DC_KW - 2) "The charger is the limit" else "The battery is the limit")
                 })
         }
 
-        /** Shares of what the car needs at this speed, estimated the way trips are split ([energyUses]); [kw] = measured, null = not read. */
-        fun uses(kmh: Double, kw: Double?, aux: Double): List<Pair<String, Double>> {
-            val v = if (kmh < 3) 0.0 else kmh
-            val air = Insights.AERO * v * v * v / 100; val roll = Insights.ROLL * v / 100
-            val up = ((kw ?: 0.0) - air - roll - aux).coerceAtLeast(0.0).let { if (v == 0.0) 0.0 else it }
-            val all = air + roll + aux + up
-            return listOf("Air" to air, "Tyres" to roll, "Climate, systems" to aux, "Speeding up" to up).map { it.first to it.second / all }
+        /** Usual charging power by battery level, in steps of 5 %: the middle value of what past charges showed. */
+        fun curve(r: List<ChargeLog.Reading>): Map<Int, Double> = r.filter { it.kw > .5 && !it.soc.isNaN() }.groupBy { (it.soc / 5).toInt() }
+            .filterValues { it.size >= 3 }.mapValues { (_, v) -> v.map { it.kw }.sorted()[v.size / 2] }
+
+        /** The level where your fast charges have dropped to under half their best power; 80 % until one has been seen that far. */
+        fun stopAt(curve: Map<Int, Double>): Int { val best = curve.values.maxOrNull() ?: return 80; return curve.keys.sorted().firstOrNull { it >= 8 && curve[it]!! < best / 2 }?.times(5)?.coerceIn(50, 90) ?: 80 }
+
+        /**
+         * What the battery really holds (kWh): energy that went in over the % it rose, for one charge of 30 % or more
+         * watched without a break. Null when it wasn't. A little high, as some of it turns to heat.
+         */
+        fun capacity(r: List<ChargeLog.Reading>): Double? {
+            if (r.size < 2 || r.last().soc - r.first().soc < 30 || r.zipWithNext().any { (a, b) -> b.t - a.t > 120_000 }) return null
+            return r.zipWithNext().sumOf { (a, b) -> (a.kw + b.kw) / 2 * (b.t - a.t) / 3_600_000.0 } / (r.last().soc - r.first().soc) * 100
+        }
+
+        /** % a day lost standing, from the level one trip ended at and the next began, with no charge between; null under three days. */
+        fun parkedPct(trips: List<TripSummary>, charges: List<ChargeSession>): Double? {
+            var pct = 0.0; var days = 0.0
+            trips.sortedBy { it.start }.zipWithNext { a, b ->
+                val d = (b.start - a.end) / 86_400_000.0; val lost = a.socEnd - b.socStart
+                if (d < .25 || lost.isNaN() || lost < -.5 || charges.any { it.end > a.end - 600_000 && it.start < b.start }) return@zipWithNext
+                pct += lost; days += d
+            }
+            return if (days < 3) null else (pct / days).coerceAtLeast(0.0)
+        }
+
+        /** Where most drives begin or end: the place with the most of [ends] within 200 m; null when nothing stands out. */
+        fun home(ends: List<Sample>): Sample? {
+            val (at, n) = ends.map { a -> a to ends.count { distKm(a, it) < .2 } }.maxByOrNull { it.second } ?: return null
+            return at.takeIf { n >= 4 && n >= ends.size * .3 }
+        }
+
+        /** Your km a day over the last four weeks; null until trips span three days. */
+        fun perDay(trips: List<TripSummary>, now: Long): Double? {
+            val t = trips.filter { now - it.start < 28 * 86_400_000L }
+            val days = (now - (t.minOfOrNull { it.start } ?: return null)) / 86_400_000.0
+            return if (days < 3) null else (t.sumOf { it.km } / days).takeIf { it > 1 }
+        }
+
+        /** By road to [home], or without one back to where the drive began: roads are ~1.4 × the straight line, and going back is never longer than the way you came. */
+        fun backKm(s: List<Sample>, km: Double, home: Sample? = null): Double? {
+            val a = s.firstOrNull { !it.lat.isNaN() } ?: return null; val b = s.last { !it.lat.isNaN() }
+            return if (home != null) distKm(b, home) * 1.4 else minOf(km, distKm(a, b) * 1.4)
+        }
+
+        /** The widest gap between cells (mV) under 30 kW or more: a weak cell drops furthest when it works hardest. */
+        fun sagMv(s: List<Sample>) = s.filter { it.kw >= 30 && !it.cellMin.isNaN() && !it.cellMax.isNaN() }.takeIf { it.size >= 5 }?.maxOf { (it.cellMax - it.cellMin) * 1000 }
+
+        /** Per wheel, psi lost a week against the mean of the other three: straight line through (time, pressures) over a week or more. */
+        fun leaks(p: List<Pair<Long, List<Double>>>): List<Double?> = List(4) { w ->
+            val pts = p.filter { it.second.size == 4 && it.second.none { v -> v.isNaN() || v < 5 } }
+                .map { (t, v) -> t / (7 * 86_400_000.0) to v[w] - (v.sum() - v[w]) / 3 }
+            if (pts.size < 4 || pts.maxOf { it.first } - pts.minOf { it.first } < 1) return@List null
+            val mx = pts.map { it.first }.average(); val my = pts.map { it.second }.average()
+            -pts.sumOf { (it.first - mx) * (it.second - my) } / pts.sumOf { (it.first - mx).pow(2) }
         }
 
         /** Consumption over the last [km] of a drive in [n] equal stretches, newest last; null where it hadn't started yet. */
@@ -119,7 +216,7 @@ class RetroArt(private val assets: AssetManager) {
     private val lit = mapOf('0' to 0x3F, '1' to 0x06, '2' to 0x5B, '3' to 0x4F, '4' to 0x66, '5' to 0x6D, '6' to 0x7D, '7' to 0x07, '8' to 0x7F, '9' to 0x6F, '-' to 0x40)
 
     private var last = -1f; private var speed = 0f; private var power = 0f; private var road = 0f // road in metres
-    private var peak = 0f; private var peakAt = 0f
+    private var gain = 0f // km of range won or lost against your usual, fading over about two minutes
     private var test = false // every segment on, as the screen starts
 
     // the glow: the picture again, small and soft, added on top
@@ -142,7 +239,7 @@ class RetroArt(private val assets: AssetManager) {
         speed += (v - speed) * (1 - exp(-dt / .35f)); power += (kw - power) * (1 - exp(-dt / .25f))
         if (abs(v - speed) < .05f) speed = v
         road += speed / 3.6f * dt
-        if (t < peakAt || power >= peak || t - peakAt > 6) { peak = power; peakAt = t }
+        if (d.kw != null && d.usual != null) gain = gain * exp(-dt / 120) + ((speed - power / d.usual.toFloat() * 100) * dt / 3600)
         test = t in .3f..1.2f
 
         val split = area.width() < area.height() * 1.5f
@@ -165,11 +262,11 @@ class RetroArt(private val assets: AssetManager) {
             c.drawColor(((190 * e).toInt() shl 24) or (BG and 0xFFFFFF))
             c.save(); c.translate(dir * w * (1 - e), 0f); c.clipRect(0f, 0f, w, HIGH); c.drawColor(BG); page(c, page, since, t, d); c.restore()
         } else page(c, page, since, t, d)
-        if (page == ENERGY || page == CAR) for (i in 0 until pages) box(c, 640f - pages * 11 + i * 22, 606f, 16f, 6f, if (i == page) CREAM else 0xFF33504C.toInt())
+        if (page in ENERGY..BATTERY) for (i in 0 until pages) box(c, 640f - pages * 11 + i * 22, 610f, 16f, 6f, if (i == page) CREAM else 0xFF33504C.toInt())
     }
 
     private fun page(c: Canvas, page: Int, since: Float, t: Float, d: RetroData) = when (page) {
-        ENERGY -> energy(c, d); CAR -> car(c, t, d); CHARGE -> charge(c, since, t, d); else -> drive(c, d)
+        ENERGY -> energy(c, d); CAR -> car(c, t, d); BATTERY -> battery(c, t, d); CHARGE -> charge(c, since, t, d); else -> drive(c, d)
     }
 
     // ---- pieces
@@ -200,6 +297,7 @@ class RetroArt(private val assets: AssetManager) {
                 else -> {
                     val on = if (test) 0x7F else lit[ch] ?: 0
                     segs.forEachIndexed { i, path -> if (on shr i and 1 == 1) seg.color = color else { seg.color = 0x0E9FD8CC }; c.drawPath(path, seg) }
+                    if (ch == '+') { seg.color = color; c.drawRect(4f, 43f, 52f, 57f, seg); c.drawRect(21f, 26f, 35f, 74f, seg) }
                     px += h * .72f
                 }
             }
@@ -214,33 +312,36 @@ class RetroArt(private val assets: AssetManager) {
     private fun whole(v: Double?) = v?.takeIf { !it.isNaN() }?.roundToInt()?.toString() ?: "--"
     private fun dist(km: Double?) = whole(km?.let(Units::d))
     private fun one(v: Double?) = v?.takeIf { !it.isNaN() }?.let { f(it) } ?: "--"
-    private fun socColor(soc: Double?) = if (soc != null && soc <= 20) AMBER else MINT
+    private fun signed(km: Double?) = km?.takeIf { !it.isNaN() }?.let { Units.d(it).roundToInt() }?.let { if (it > 0) "+$it" else "$it" } ?: "--"
+    private fun signed1(km: Double) = f(Units.d(abs(km))).let { if (it == "0.0") it else if (km > 0) "+$it" else "-$it" }
+    private fun good(km: Double?) = if (km == null || abs(km) < .5) CREAM else if (km > 0) MINT else AMBER
+    private fun mid(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int = DIM) { txt.textSize = size; text(c, s, x - txt.measureText(s) / 2, y, size, color) }
 
     /** The battery as this car's 90 cells, 15 × 6, filled to the charge; the mark under them is 20 %. */
-    private fun cells(c: Canvas, x: Float, y: Float, s: Float, soc: Double?, t: Float = 0f, charge: Int? = null) {
+    private fun cells(c: Canvas, x: Float, y: Float, s: Float, soc: Double?, t: Float = 0f, charge: Int? = null, keep: Double? = null) {
+        val stay = keep?.let { floor(90 * it / 100).toInt() } ?: 90 // the rest of the charge is what the way back takes
         val on = floor(90 * (soc ?: 0.0) / 100).toInt(); val wave = (t * 14) % 26
         for (i in 0 until 90) {
             val col = i / 6; val row = 5 - i % 6
             val a = if (test || i < on) 1f else if (charge != null && i == on) (if (sin(t * 6) > 0) 1f else .35f) else .1f
-            box(c, x + col * s, y + row * s, s - 4, s - 4, if (charge != null && i < on && wave - col > 0 && wave - col < 3) CREAM else charge ?: socColor(soc), a)
+            box(c, x + col * s, y + row * s, s - 4, s - 4, if (charge != null && i < on && wave - col > 0 && wave - col < 3) CREAM else charge ?: if (i >= stay) AMBER else MINT, a)
         }
         box(c, x + 3 * s - 3, y + 6 * s, 2f, 8f, AMBER)
     }
 
-    /** Regen grows left (to 70 kW), power right (to 100 kW, the motor's most); the cap is the last few seconds' peak. */
-    private fun meter(c: Canvas, w: Float, n: Int, base: Float = 146f) {
-        val mid = w / 2; val step = (mid - 46) / n
+    /** The last two minutes against your usual: left = range won (easing off, braking), right = range spent; ends at 1.5 km. */
+    private fun meter(c: Canvas, w: Float, n: Int, d: RetroData, base: Float = 146f, h: Float = 54f) {
+        val mid = w / 2; val step = (mid - 46) / n; val g = if (d.kw == null || d.usual == null) 0f else gain
         fun h(i: Int) = 26 + 92 * ((i + 1f) / n).pow(1.5f)
         for (i in 0 until n) {
-            val at = (i + .5f) / n; val col = (i + 1f) / n
-            box(c, mid + 12 + i * step, base - h(i), step - 5, h(i), if (col > .85f) HOT else if (col > .55f) AMBER else CREAM, if (test || power / 100 >= at) 1f else .13f)
-            box(c, mid - 12 - (i + 1) * step + 5, base - h(i), step - 5, h(i), MINT, if (test || -power / 70 >= at) 1f else .13f)
+            val at = (i + .5f) / n
+            box(c, mid + 12 + i * step, base - h(i), step - 5, h(i), if (at > .6f) HOT else AMBER, if (test || -g / 1.5f >= at) 1f else .13f)
+            box(c, mid - 12 - (i + 1) * step + 5, base - h(i), step - 5, h(i), MINT, if (test || g / 1.5f >= at) 1f else .13f)
         }
-        if (peak > 3 && !test) { val i = ((peak / 100 * n).roundToInt() - 1).coerceIn(0, n - 1); box(c, mid + 12 + i * step, base - h(i) - 10, step - 5, 5f, CREAM) }
         box(c, mid - 2, base - 34, 4f, 34f, CREAM)
-    }
-    private fun kw(c: Canvas, x: Float, d: RetroData, h: Float) {
-        figure(c, if (test) "188" else if (d.kw == null) "--" else abs(power.roundToInt()).toString(), x - 8, 24f, h, if (power < -1) MINT else CREAM, 1); text(c, "kW", x + 6, 24 + h, 24f)
+        figure(c, if (test) "8.8" else if (d.kw == null || d.usual == null) "--" else signed1(g.toDouble()), mid + 20, 24f, h, if (g > .05f) MINT else if (g < -.05f) AMBER else CREAM, 1); text(c, Units.dU, mid + 32, 24 + h, 24f)
+        label(c, "Range won", 42f, base + 36, MINT); label(c, "Range spent", w - 42, base + 36, AMBER, true)
+        mid(c, "LAST 2 MIN", mid, base + 30, 18f)
     }
 
     private fun roadAndCar(c: Canvas, d: RetroData) {
@@ -264,48 +365,60 @@ class RetroArt(private val assets: AssetManager) {
 
     // ---- pages
 
+    private fun hero(c: Canvas, d: RetroData, x: Float, y: Float, h: Float) {
+        val s = if (test) "188" else if (d.done && d.vsKm != null) signed1(d.vsKm) else signed(d.vsKm); val col = good(d.vsKm); val w = width(s, h)
+        figure(c, s, x, y, h, col, 0); text(c, Units.dU, x + w / 2 + 14, y + h, 24f)
+    }
+    private fun title(d: RetroData) = if (d.done) "LAST DRIVE VS USUAL" else "RANGE VS YOUR USUAL"
+    private fun back(d: RetroData) = if (d.toHome) "Home with" else "Back to start with"
+    /** "10 km/h slower": km gained by easing off, or below 60 what 80 instead of 100 would give. */
+    private fun slower(d: RetroData): Pair<String, Double?> {
+        val v = Units.spd(speed.toDouble()); val step = if (Units.mi) 40 to 60 else 80 to 100; fun at(v: Double) = d.rangeAt(if (Units.mi) v * Units.MI else v)
+        val (n, a, b) = if (v >= step.first - 20) Triple("10 ${Units.sU} slower", v - 10, v) else Triple("${step.first} instead of ${step.second}", step.first.toDouble(), step.second.toDouble())
+        return n to at(a)?.let { it - at(b)!! }
+    }
+
     private fun drive(c: Canvas, d: RetroData) {
-        meter(c, WIDE, 26); kw(c, 640f, d, 54f)
-        label(c, "Regen", 42f, 182f, MINT); label(c, "Power", 1238f, 182f, AMBER, true)
+        meter(c, WIDE, 26, d)
         roadAndCar(c, d)
-        figure(c, if (test) "188" else if (d.kmh == null) "--" else Units.spd(speed.toDouble()).roundToInt().toString(), 640f, 180f, 200f, CREAM, 0)
-        text(c, Units.sU, 926f, 372f, 24f, right = true)
-        label(c, "Battery", 42f, 246f); value(c, if (test) "188" else whole(d.soc), "%", 42f, 264f, 92f, socColor(d.soc)); cells(c, 42f, 376f, 20f, d.soc)
-        label(c, "Range", 42f, 540f); value(c, if (test) "888" else dist(d.rangeKm), Units.dU, 176f, 512f, 74f, CREAM)
-        text(c, (if (d.tripNow) "Trip " else "Last trip ") + Units.eShort, 1238f, 246f, 23f, right = true, max = 330f)
-        figure(c, if (test) "88.8" else Units.ef(d.per100).ifSeg(), 1238f, 264f, 92f, CREAM, 1)
-        for (i in 0 until 15) { // the last stretch of road, kWh/100 km in steps of 4; over 16 amber
-            val h = d.bars.getOrNull(d.bars.size - 15 + i)?.let { (it / 4).roundToInt().coerceIn(1, 6) } ?: 0
-            for (r in 0 until 6) box(c, 940f + i * 20, 376f + (5 - r) * 20, 16f, 16f, if (r >= 4) AMBER else MINT, if (test || r < h) 1f else .1f)
+        mid(c, title(d), 640f, 226f, 23f); hero(c, d, 640f, 242f, 120f)
+        mid(c, (d.why ?: if (d.vsKm == null) "Learning your usual" else "About your usual").uppercase(java.util.Locale.US), 640f, 394f, 21f, if (d.why == null) DIM else good(d.vsKm))
+        label(c, back(d), 42f, 246f); value(c, if (test) "188" else whole(d.backSoc), "%", 42f, 264f, 92f, if ((d.backSoc ?: 99.0) < 20) AMBER else MINT)
+        cells(c, 42f, 376f, 20f, d.soc, keep = d.backSoc)
+        label(c, "Charge in", 42f, 580f); value(c, if (test) "88" else whole(d.days), if (d.days?.roundToInt() == 1) "day" else "days", 236f, 532f, 60f, CREAM)
+        value(c, if (test) "188" else if (d.kmh == null) "--" else Units.spd(speed.toDouble()).roundToInt().toString(), Units.sU, 762f, 556f, 44f, DIM)
+        val (n, gain) = slower(d)
+        label(c, n, 1238f, 246f, right = true); value(c, if (test) "188" else signed(gain), Units.dU, 1238f, 264f, 92f, MINT, true)
+        // range by speed, 30 to 120 km/h: the column you're in is lit
+        val top = d.rangeAt(30.0); val here = ((speed - 27) / 6).toInt()
+        for (i in 0 until 16) {
+            val h = top?.let { (d.rangeAt(30.0 + i * 6)!! / it * 14).roundToInt() } ?: 0; val on = speed > 27 && i == here.coerceIn(0, 15)
+            for (r in 0 until h) box(c, 918f + i * 20, 516f - (r + 1) * 10, 16f, 7f, if (on) CREAM else MINT, if (on || test) 1f else .38f)
         }
-        value(c, if (test) "88.8" else one(d.tripKm?.let(Units::d)), Units.dU, 1238f, 512f, 74f, CREAM, true)
+        text(c, "${Units.spd(30.0).roundToInt()}", 918f, 544f, 19f); text(c, "${Units.spd(120.0).roundToInt()} ${Units.sU}", 1238f, 544f, 19f, right = true)
+        text(c, "Range by speed, estimate", 1238f, 580f, 19f, right = true)
     }
 
     private fun energy(c: Canvas, d: RetroData) {
-        val far = Units.d(RetroData.window).roundToInt()
-        // units that count up when you use less (km/kWh) can't be stacked, so the graph keeps kWh/100 km for those
-        val plain = Units.e(20.0) < Units.e(10.0); fun show(per100: Double) = if (plain) per100 else Units.e(per100)
-        label(c, "${if (d.tripNow) "This trip" else "Last trip"}, last $far ${Units.dU}", 42f, 50f, CREAM); text(c, if (plain) "kWh/100 km" else Units.eU, 42f, 84f, 21f)
-        val x0 = 92f; val y0 = 520f; val st = 23f; val row = 17.5f; val end = x0 + BARS * st
-        for (v in 0..30 step 10) { val y = y0 - v / 1.5f * row; text(c, "${show(v.toDouble()).roundToInt()}", 78f, y + 7, 19f, right = true); box(c, x0, y, BARS * st, 1f, DIM, .22f) }
+        val far = Units.d(RetroData.window).roundToInt(); val u = d.usual
+        label(c, "Last $far ${Units.dU} against your usual", 42f, 50f, CREAM)
+        val x0 = 42f; val zero = 330f; val st = 24.4f; val row = 17.5f; val end = x0 + BARS * st; val each = RetroData.window / BARS
+        var sum = 0.0
         d.bars.takeLast(BARS).forEachIndexed { i, v ->
-            val h = ((v ?: return@forEachIndexed) / 1.5).roundToInt().coerceIn(0, 22)
-            for (r in 0 until h) box(c, x0 + i * st, y0 - (r + 1) * row + 2, st - 5, row - 4, if ((r + 1) * 1.5 > (d.usual ?: 16.0)) AMBER else MINT)
+            val off = 1 - (v ?: return@forEachIndexed) / (u ?: return@forEachIndexed); sum += off * each // + = this stretch took less than usual
+            val h = (off * 10).roundToInt().coerceIn(-10, 10)
+            for (r in 0 until abs(h)) box(c, x0 + i * st, if (h > 0) zero - 6 - (r + 1) * row else zero + 8 + r * row, st - 6, row - 4, if (h > 0) MINT else AMBER)
         }
-        if (d.bars.all { it == null }) text(c, "Shows as you drive", x0 + 40, 330f, 24f)
-        d.usual?.let { u ->
-            val y = y0 - (u / 1.5).toFloat() * row
-            for (i in 0 until BARS) box(c, x0 + i * st, y - 1, 12f, 3f, CREAM)
-            val w = text(c, "Usual ${f(show(u))}", end, 84f, 21f, CREAM, true); for (i in 0 until 3) box(c, end - w - 70 + i * 20, 75f, 12f, 3f, CREAM)
+        box(c, x0, zero - 1, BARS * st - 6, 3f, CREAM)
+        label(c, "Used less", x0, 100f, MINT); label(c, "Used more", x0, 548f, AMBER)
+        if (u == null || d.bars.all { it == null }) text(c, "Shows as you drive", x0 + 200, 300f, 24f)
+        else { val s = (if (sum >= 0) "+" else "-") + f(Units.d(abs(sum))); value(c, s, Units.dU, end, 66f, 60f, good(sum * 10), true) }
+        label(c, "Moving your range", 890f, 50f, CREAM, max = 348f); text(c, "${Units.dU}, estimate", 890f, 80f, 18f)
+        (d.moves.ifEmpty { MOVES.map { it to null } }).forEachIndexed { i, (n, v) ->
+            val y = 128f + i * 96; val shown = (v?.takeIf { !it.isNaN() }?.let(Units::d) ?: 0.0).roundToInt(); val col = good(shown.toDouble()); val mid = 1064f; val k = (shown / 2.0).let { if (it > 0) ceil(it) else floor(it) }.toInt().coerceIn(-8, 8)
+            label(c, n, 890f, y, max = 250f); figure(c, signed(v), 1238f, y - 32, 40f, col, 1)
+            for (j in 0 until 8) { box(c, mid + 4 + j * 21.5f, y + 18, 17f, 18f, MINT, if (j < k) 1f else .12f); box(c, mid - 21 - j * 21.5f, y + 18, 17f, 18f, AMBER, if (j < -k) 1f else .12f) }
         }
-        text(c, "$far ${Units.dU} ago", x0, 556f, 19f); text(c, "now", end, 556f, 19f, right = true)
-        label(c, "Using range now", 890f, 50f, CREAM); text(c, "estimate", 890f, 80f, 18f)
-        USE_NAMES.forEachIndexed { i, n ->
-            val y = 120f + i * 74; val v = d.uses.getOrNull(i)?.second; val col = listOf(CREAM, MINT, AMBER, HOT)[i]
-            label(c, n, 890f, y, max = 262f); text(c, v?.let { "${(it * 100).roundToInt()} %" } ?: "--", 1238f, y, 24f, col, true)
-            for (j in 0 until 17) box(c, 890 + j * 20.5f, y + 12, 16f, 22f, col, if (v != null && j < (v * 17).roundToInt()) 1f else .12f)
-        }
-        label(c, "Range", 890f, 440f); value(c, dist(d.rangeKm), Units.dU, 890f, 458f, 92f, CREAM); d.why?.let { label(c, it, 890f, 586f, MINT, max = 348f) }
     }
 
     private fun car(c: Canvas, t: Float, d: RetroData) {
@@ -313,17 +426,44 @@ class RetroArt(private val assets: AssetManager) {
         box.set(cx - 340 * k, cy - 348 * k, cx + 340 * k, cy + 349 * k); c.drawBitmap(top, null, box, pic)
         val blink = sin(t * 5) > 0
         for (i in 0 until 4) {
-            val left = i % 2 == 0; val x = if (left) 250f else 630f; val y = if (i < 2) 120f else 390f
-            val w = d.tyres?.getOrNull(i)?.takeIf { !d.settling }; val low = w?.low == true
-            value(c, w?.let { Units.pf(it.psi) } ?: "--", Units.pU, x, y, 88f, if (low) AMBER else CREAM, left)
-            label(c, if (d.settling) "Settling" else if (w == null) "Not read" else Units.deg(w.c) + if (low) " low" else "", x, y + 122, if (low) AMBER else DIM, left)
-            for (r in 0 until 4) box(c, if (left) cx - 150 else cx + 126, (if (i < 2) 150f else 400f) + r * 20, 24f, 16f, if (low) AMBER else MINT, if (w == null) .12f else if (low && !blink) .35f else 1f)
+            val left = i % 2 == 0; val x = if (left) 250f else 630f; val y = if (i < 2) 150f else 420f
+            val w = d.tyres?.getOrNull(i)?.takeIf { !d.settling }; val bad = w != null && (w.low || w.leaking); val col = if (bad) AMBER else MINT
+            val days = w?.days?.takeIf { !w.low }
+            if (days != null) {
+                value(c, whole(days), if (days.roundToInt() == 1) "day" else "days", x, y - 40, 76f, AMBER, left)
+                text(c, "to ${Units.pf(Insights.LOW_PSI)} ${Units.pU}", x, y + 66, 21f, AMBER, left); text(c, "Slow leak", x, y + 94, 21f, AMBER, left)
+            } else {
+                text(c, if (d.settling) "Settling" else if (w == null) "Not read" else if (w.low) "Pump up" else if (w.week == null) "Learning" else "Holding", x, y + 20, 34f, if (w == null) DIM else col, left, max = 215f)
+                w?.let { text(c, "${Units.pf(it.psi)} ${Units.pU}", x, y + 54, 21f, right = left) }
+            }
+            for (r in 0 until 4) box(c, if (left) cx - 150 else cx + 126, (if (i < 2) 150f else 400f) + r * 20, 24f, 16f, if (bad) AMBER else MINT, if (w == null) .12f else if (bad && !blink) .35f else 1f)
         }
-        listOf(Triple("Battery", d.battC, MINT), Triple("Outside", d.outC, AMBER), Triple("Cabin", d.inC, CREAM)).forEachIndexed { i, (n, v, col) ->
-            val y = 70f + i * 180
-            label(c, n, 990f, y); value(c, whole(v?.let(Units::t)), Units.tU, 990f, y + 20, 92f, col)
-            for (r in 0 until 6) box(c, 1214f, y + 100 - r * 16.5f, 24f, 12f, col, if (v != null && r < (v / 7).roundToInt()) 1f else .12f)
+        row(c, 0, "Home charging", rupees(d.homeCost), "₹ a ${Units.dU}", "What driving costs you", CREAM)
+        row(c, 1, "Fast charging", rupees(d.fastCost), "₹ a ${Units.dU}", if (d.fastCost == null) "Add a price to a fast charge" else "At prices you've paid", if (d.fastCost == null) DIM else BLUE)
+        val soft = (d.softKm ?: 0.0) <= -1
+        row(c, 2, "Tyre pressure", signed(d.softKm?.coerceAtMost(0.0)), Units.dU, if (d.softKm == null) "Learning" else if (soft) "Range lost, estimate" else "Costs you nothing", if (soft) AMBER else MINT)
+    }
+    private fun rupees(perKm: Double?) = perKm?.let { f(if (Units.mi) it * Units.MI else it) } ?: "--"
+    private fun row(c: Canvas, i: Int, n: String, v: String, unit: String, say: String, col: Int) {
+        val y = 60f + i * 184; label(c, n, 930f, y, max = 308f); value(c, v, unit, 930f, y + 18, 84f, col); text(c, say, 930f, y + 134, 21f, col, max = 308f)
+    }
+
+    private fun battery(c: Canvas, t: Float, d: RetroData) {
+        label(c, "Every cell against the rest", 42f, 50f, CREAM)
+        val st = 54f; val mean = d.cells.average(); val blink = sin(t * 5) > 0
+        for (i in 0 until 90) { // the car reads cells in 20 mV steps, so one step apart is the same
+            val off = d.cells.getOrNull(i)?.let { (it - mean) * 1000 }; val weak = off != null && off < -30
+            box(c, 42 + i % 15 * st, 76 + i / 15 * st, st - 6, st - 6, if (weak) HOT else if (off != null && off < -15) AMBER else MINT, if (off == null) .1f else if (weak && !blink) .4f else if (off > 5) 1f else .72f)
         }
+        val mv = d.log.sagMv; val even = (mv ?: 0.0) <= 60 && d.cells.none { (it - mean) * 1000 < -30 }
+        label(c, "Under load", 42f, 456f); value(c, whole(mv), "mV", 42f, 474f, 84f, if (even) MINT else AMBER)
+        text(c, if (mv == null) "After a hard pull" else if (even) "Pulling together" else "One is falling behind", 42f, 594f, 21f, if (mv == null) DIM else if (even) MINT else AMBER)
+        label(c, "Really holds", 440f, 456f); value(c, one(d.log.capacity), "kWh", 440f, 474f, 84f, CREAM)
+        text(c, if (d.log.capacity == null) "After a charge of 30 % or more" else "${f(CAPACITY_KWH)} when new, estimate", 440f, 594f, 21f, max = 440f)
+        val full = (d.fastKw ?: 0.0) >= RetroData.DC_KW - 1
+        row(c, 0, "Fast charge now", whole(d.fastKw), "kW", if (d.fastKw == null) "Not read" else if (full) "Battery is ready, estimate" else "Battery is holding back", if (d.fastKw == null) DIM else if (full) MINT else AMBER)
+        row(c, 1, "Lost while parked", one(d.log.parkedPct), "% a day", if (d.log.parkedPct == null) "Learning" else if (d.log.parkedPct < 1) "Sleeping well" else "Something stays awake", if ((d.log.parkedPct ?: 0.0) < 1) MINT else AMBER)
+        row(c, 2, "Charge in", whole(d.days), if (d.days?.roundToInt() == 1) "day" else "days", "To 20 %, at your pace", CREAM)
     }
 
     private fun time(m: Int?) = if (m == null) "--" to "" else if (m < 60) "$m" to "min" else "${m / 60}:%02d".format(java.util.Locale.US, m % 60) to "h"
@@ -336,40 +476,39 @@ class RetroArt(private val assets: AssetManager) {
             box.set(-10f, -58f, 656f, 625f); c.drawBitmap(fr[(t * 14).toInt() % fr.size], null, box, pic); pic.colorFilter = null; c.restore()
             if (seen < 1) box(c, 680 * seen - 3, 30f, 4f, 540f, CREAM)
         }
-        label(c, if (ch == null) "Not charging" else if (ch.dc) "DC fast charging" else "AC charging", 716f, 50f, col)
-        value(c, whole(d.soc), "%", 716f, 72f, 170f, col); cells(c, 716f, 266f, 34.8f, d.soc, t, col)
-        val (a, au) = time(ch?.to80); val (b, bu) = time(ch?.to100)
-        label(c, "80 %" + (ch?.at80 ?: ""), 716f, 518f, max = 236f); value(c, a, au, 716f, 532f, 60f, CREAM)
-        label(c, "100 %" + (ch?.at100 ?: ""), 970f, 518f, max = 260f); value(c, b, bu, 970f, 532f, 60f, CREAM)
-        label(c, "Power", 42f, 526f); value(c, one(ch?.kw), "kW", 42f, 540f, 60f, CREAM)
-        label(c, "Added", 330f, 526f); value(c, dist(ch?.addedKm), Units.dU, 330f, 540f, 60f, CREAM)
+        label(c, if (ch == null) "Not charging" else "Your driving, added", 716f, 50f, col)
+        value(c, ch?.days?.let { f(it) } ?: "--", "days", 716f, 72f, 150f, col); cells(c, 716f, 266f, 34.8f, d.soc, t, col)
+        val stop = ch?.stop ?: 80
+        ch?.let { label(c, it.limit, 42f, 50f, CREAM, max = 610f)
+            it.vsKw?.let { k -> text(c, if (abs(k) < .5) "As fast as usual at this level" else "${f(abs(k))} kW ${if (k > 0) "faster" else "slower"} than usual at this level", 42f, 84f, 21f, if (k < -.5) AMBER else MINT) } }
+        label(c, if ((d.soc ?: 0.0) < stop) "$stop % at" else "Full at", 716f, 518f); figure(c, ch?.ready ?: "--", 716f, 532f, 60f, CREAM)
+        val (b, bu) = time(ch?.rest); label(c, "Last ${100 - maxOf(stop, d.soc?.toInt() ?: 0)} % takes", 970f, 518f, max = 268f); value(c, b, bu, 970f, 532f, 60f, if (ch?.dc == true) AMBER else CREAM)
+        label(c, "Each hour adds", 42f, 526f); value(c, dist(ch?.perHour), Units.dU, 42f, 540f, 60f, CREAM)
+        label(c, "Cost so far", 384f, 526f); value(c, whole(ch?.cost), "₹", 384f, 540f, 60f, CREAM)
     }
 
     private fun splitDrive(c: Canvas, w: Float, d: RetroData) {
-        meter(c, w, 18, 142f); kw(c, w / 2, d, 50f)
-        figure(c, if (test) "188" else if (d.kmh == null) "--" else Units.spd(speed.toDouble()).roundToInt().toString(), w / 2, 176f, 200f, CREAM, 0)
-        val u = Units.sU; txt.textSize = 24f; text(c, u, w / 2 - txt.measureText(u) / 2, 412f, 24f)
-        label(c, "Battery", 36f, 452f); value(c, whole(d.soc), "%", 36f, 470f, 84f, socColor(d.soc))
-        label(c, "Range", w / 2 + 4, 452f); value(c, dist(d.rangeKm), Units.dU, w / 2 + 4, 470f, 84f, CREAM)
-        strip(c, w, d.soc, socColor(d.soc))
+        meter(c, w, 18, d, 142f, 50f)
+        mid(c, title(d), w / 2, 222f, 23f); hero(c, d, w / 2, 240f, 130f)
+        mid(c, (d.why ?: if (d.vsKm == null) "Learning your usual" else "About your usual").uppercase(java.util.Locale.US), w / 2, 406f, 21f, if (d.why == null) DIM else good(d.vsKm))
+        label(c, back(d), 36f, 456f, max = 330f); value(c, whole(d.backSoc), "%", 36f, 474f, 80f, MINT)
+        val (n, gain) = slower(d); label(c, n, w / 2 + 14, 456f, max = 330f); value(c, signed(gain), Units.dU, w / 2 + 14, 474f, 80f, MINT)
+        strip(c, w, d.soc, MINT)
     }
     private fun splitCharge(c: Canvas, w: Float, t: Float, d: RetroData) {
         val ch = d.charge!!; val col = if (ch.dc) BLUE else MINT
-        label(c, if (ch.dc) "DC fast charging" else "AC charging", 36f, 50f, col); value(c, whole(d.soc), "%", 36f, 72f, 150f, col); value(c, one(ch.kw), "kW", w - 36, 132f, 90f, CREAM, true)
-        cells(c, 36f, 246f, 47f, d.soc, t, col)
-        val (a, au) = time(ch.to80); val (b, bu) = time(ch.to100)
-        label(c, "80 %", 36f, 566f); value(c, a, au, 130f, 546f, 56f, CREAM); label(c, "100 %", w / 2 + 4, 566f); value(c, b, bu, w / 2 + 120, 546f, 56f, CREAM)
+        label(c, "Your driving, added", 36f, 50f, col); value(c, ch.days?.let { f(it) } ?: "--", "days", 36f, 72f, 150f, col); cells(c, 36f, 246f, 47f, d.soc, t, col)
+        label(c, if ((d.soc ?: 0.0) < ch.stop) "${ch.stop} % at" else "Full at", 36f, 584f); figure(c, ch.ready ?: "--", 190f, 550f, 48f, CREAM)
+        val (b, bu) = time(ch.rest); label(c, "Last ${100 - maxOf(ch.stop, d.soc?.toInt() ?: 0)} %", w / 2 + 14, 584f); value(c, b, bu, w / 2 + 204, 550f, 48f, CREAM)
     }
     private fun strip(c: Canvas, w: Float, soc: Double?, col: Int) { val s = (w - 72) / 30; for (i in 0 until 30) box(c, 36 + i * s, 578f, s - 4, 20f, col, if (test || i < ((soc ?: 0.0) * .3).roundToInt()) 1f else .12f) }
 
-    private fun String.ifSeg() = if (any { it.isDigit() }) this else "--"
-
     companion object {
-        const val DRIVE = 0; const val ENERGY = 1; const val CAR = 2; const val CHARGE = 3
+        const val DRIVE = 0; const val ENERGY = 1; const val CAR = 2; const val BATTERY = 3; const val CHARGE = 4
         const val WIDE = 1280f; const val SPLIT = 775f; const val HIGH = 620f
         private const val BARS = RetroData.BARS
         private const val SLIDE = .9f // seconds
-        private val USE_NAMES = listOf("Air", "Tyres", "Climate, systems", "Speeding up")
+        private val MOVES = listOf("How you're driving", "Weather", "Hills so far", "Braking gave back", "Climate, each hour")
         const val BG = 0xFF05080C.toInt(); const val MINT = 0xFF6BF7CF.toInt(); const val AMBER = 0xFFFFB23E.toInt(); const val HOT = 0xFFFF5A3C.toInt()
         const val CREAM = 0xFFF6EBD2.toInt(); const val DIM = 0xFFA9C4C0.toInt(); const val BLUE = 0xFF4FA8FF.toInt()
     }
