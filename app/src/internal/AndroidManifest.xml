@@ -7,7 +7,7 @@
     <application>
         <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="2" tools:replace="android:value" />
         <service android:name=".KonaCarService" tools:node="remove" />
-        <service android:name=".RetroCarService" android:exported="true">
+        <service android:name=".DrawnCarService" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.NAVIGATION" />
