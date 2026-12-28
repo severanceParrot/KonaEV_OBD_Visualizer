@@ -1,5 +1,6 @@
 package com.akki.konatrip
 
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,18 +39,57 @@ class ScreensTest {
         KonaTheme { ui() }
     }
 
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h1500dp-xxhdpi")
+    /** A page as the app shows it: over its light and the car, standing where the camera ends up. */
+    private fun page(name: String, page: Page, plugged: Boolean = false, dc: Boolean = false, kmh: Double? = null, ui: @Composable () -> Unit) = shot(name) {
+        val stage = androidx.compose.runtime.remember { Stage(true).also { it.page = page; it.plugged = plugged; it.dc = dc; it.kmh = kmh; it.step(0f) } }
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(Bg)) {
+            StageView(stage, true, androidx.compose.ui.unit.Dp(0f))
+            androidx.compose.runtime.CompositionLocalProvider(LocalStage provides stage, LocalTint provides page.tint) { ui() }
+        }
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
     fun home() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         CarStore.save(ctx, car.copy(socDisplay = 40.0)); CarStore.save(ctx, car.copy(socDisplay = 90.0)) // a charge
         val id = System.currentTimeMillis() - 3_600_000
         TripWriter(ctx, id).apply { samples.take(900).forEach { add(it.copy(t = id + it.t)) }; finish() }
         CarStore.save(ctx, car)
-        shot("home") { HomeScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) {} }
+        maintenanceData()
+        page("home", Page.HOME) { HomeScreen(LiveState(), car.copy(tyres = listOf(28.0 to 34, 36.2 to 35, 34.8 to 33, 35.0 to 33)), System.currentTimeMillis() - 7_200_000) {} }
     }
 
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h2600dp-xxhdpi")
-    fun health() = shot("health") { HealthScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) }
+    /** First start: nothing chosen, nothing read. */
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
+    fun homeEmpty() = page("home_empty", Page.HOME) { HomeScreen(LiveState(), CarData(), 0L) {} }
+
+    private val now = System.currentTimeMillis()
+    private val charge = ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)
+
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-xxhdpi")
+    fun homeCharging() { val c = car.copy(current = -20.5, socDisplay = 62.4)
+        page("home_charging", Page.HOME, plugged = true) { HomeScreen(LiveState(running = true, car = c, charge = charge), c, now) {} } }
+
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
+    fun drive() { val ctx = withTrip()
+        page("drive", Page.DRIVE, kmh = 54.0) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car) } }
+
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2700dp-xxhdpi")
+    fun battery() { maintenanceData(); page("battery", Page.BATTERY) { BatteryScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
+
+    /** The camera's moves end where they should, turn back half way, and come to rest. */
+    @Test fun stageMoves() {
+        val s = Stage(false)
+        fun run(max: Int = 600): Int { var n = 0; while (n < max && s.step(1 / 60f)) n++; return n }
+        run(); assertEquals("turn00", s.frame)
+        s.page = Page.TYRES; run(20); s.page = Page.HOME; run(); assertEquals("turn00", s.frame)
+        s.page = Page.SERVICE; assert(run() < 180); assertEquals("service30", s.frame); assertEquals(Page.SERVICE.top, s.y)
+        s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")) // not plugged in: the battery, no cable
+        s.plugged = true; run(240); assert(s.frame.startsWith("cl"))
+        s.page = Page.HOME; run(); assertEquals("plug00", s.frame)
+        s.plugged = false; s.hold(); s.drag(-15f); s.letGo(0f); run(); assertEquals("turn15", s.frame)
+        s.page = Page.TRIPS; run(); assertEquals(1f, s.gone)
+    }
 
     @Test fun trips() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -59,7 +99,7 @@ class ScreensTest {
             samples.take(600 + k * 400).forEach { w.add(it.copy(t = id + it.t, kw = it.kw * (1 + k * 0.25))) }
             w.finish()
         }
-        shot("trips") { TripsScreen(LiveState()) {} }
+        page("trips", Page.TRIPS) { TripsScreen(LiveState()) {} }
     }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h5200dp-xxhdpi")
@@ -73,7 +113,7 @@ class ScreensTest {
         shot("trip_data") { TripDetail(TripStore.list(ctx).first(), startTab = 2) {} }
     }
 
-    @Test fun setup() = shot("setup") { SetupScreen() }
+    @Test fun setup() = page("setup", Page.SETUP) { SetupScreen() }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1300dp-xxhdpi")
     fun charging() {
@@ -84,9 +124,9 @@ class ScreensTest {
             ChargeSession(now - 4 * d - 10 * h, now - 4 * d - 2 * h, 22.0, 100.0, 31.5, 7.2, true),
             ChargeSession(now - 7 * d - 9 * h, now - 7 * d - h, 48.0, 95.0, 18.6, null, false),
         )
-        shot("charging") { ChargingScreen(s, 13.5) }
-        shot("charging_live") { ChargingScreen(listOf(ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)) + s.drop(1), 12.2, charging = true, kw = 7.0, battC = 29, still = true) }
-        shot("charging_fast") { ChargingScreen(listOf(ChargeSession(now - 14 * 60_000, now, 41.0, 62.4, 8.2, 38.0, true)) + s.drop(1), 12.2, charging = true, kw = 36.0, battC = 34, still = true) }
+        page("charging", Page.CHARGE) { ChargingScreen(s, 13.5) }
+        page("charging_live", Page.CHARGE, plugged = true) { ChargingScreen(listOf(ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)) + s.drop(1), 12.2, charging = true, kw = 7.0, battC = 29) }
+        page("charging_fast", Page.CHARGE, plugged = true, dc = true) { ChargingScreen(listOf(ChargeSession(now - 14 * 60_000, now, 41.0, 62.4, 8.2, 38.0, true)) + s.drop(1), 12.2, charging = true, kw = 36.0, battC = 34) }
     }
 
     /** A DC fast charge watched live, with the phone away for 8 minutes in the middle (a break in the curves). */
@@ -130,21 +170,21 @@ class ScreensTest {
     }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h2000dp-xxhdpi")
-    fun maintenanceBattery() { maintenanceData(); shot("maintenance_battery") { MaintenanceScreen(car.copy(cells = List(96) { if (it < 90) 3.78 - (if (it == 40) 0.06 else 0.0) else null })) } }
+    fun batteryUneven() { maintenanceData(); shot("battery_uneven") { BatteryTrends(car.copy(cells = List(96) { if (it < 90) 3.78 - (if (it == 40) 0.06 else 0.0) else null })) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1700dp-xxhdpi")
-    fun maintenanceCarLogs() { maintenanceData(); shot("maintenance_car_logs") { MaintenanceScreen(car, startPart = 1) } }
+    fun tyres() { maintenanceData(); page("tyres", Page.TYRES) { TyresScreen(car, now - 7_200_000) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1500dp-xxhdpi")
-    fun maintenanceService() { maintenanceData(); shot("maintenance_service") { MaintenanceScreen(car, startPart = 2) } }
+    fun service() { maintenanceData(); page("service", Page.SERVICE) { ServiceScreen(car) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1300dp-xxhdpi")
-    fun maintenanceVisit() { maintenanceData(); shot("maintenance_visit") { MaintenanceScreen(car, startPart = 2, startOpen = 7) } }
+    fun serviceVisit() { maintenanceData(); shot("service_visit") { ServiceScreen(car, startOpen = 7) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h2400dp-xxhdpi")
     fun tripsSpeed() { maintenanceData(); shot("trips_month") { TripsScreen(LiveState(), startView = 2) {} }; shot("trips_year") { TripsScreen(LiveState(), startView = 3) {} } }
 
-    @Test fun app() { maintenanceData(); shot("app") { App() } }
+    @Test fun app() { maintenanceData(); shot("app") { App(still = true) } }
 
     private fun withTrip(): android.content.Context {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -160,7 +200,7 @@ class ScreensTest {
     /** A dashboard built in the designer: the car on top, then readings two to a row, then battery health. */
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1700dp-xxhdpi")
     fun homeCustom() { val ctx = withTrip(); Dash.setPhone(ctx, myPhone)
-        shot("home_custom") { HomeScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000, onCustomise = {}) {} } }
+        shot("home_custom") { HomeScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) {} } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h3400dp-xxhdpi")
     fun designerPhone() { val ctx = withTrip(); Dash.setPhone(ctx, myPhone)

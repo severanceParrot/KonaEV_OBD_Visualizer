@@ -162,14 +162,14 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
     val gpsAt = remember(i, s) { (i downTo 0).firstOrNull { !s[it].lat.isNaN() }?.let { s[it] } }
     val c = if (playing || pos > 0f) ts.cursor(i) else null
 
-    Screen {
+    Screen(cover = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹ Trips", color = Ink, fontSize = 16.sp) }
+            TextButton(onClick = back) { Text("‹ Trip log", color = Ink, fontSize = 16.sp) }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { export = true }) { Text("Export", color = Ink) }
             TextButton(onClick = { confirm = true }) { Text("Delete", color = Red) }
         }
-        Header(places?.let { (a, b) -> if (a == b) "Around $a" else "$a → $b" } ?: partOfDay(t.start),
+        Header(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
             "${dayLabel(t.start)}, ${hm(t.start)} to ${hm(t.end)}")
         Segments(listOf("Summary", "Graphs", "All data"), tab) { tab = it }
         val scrub: (Float) -> Unit = { fx -> playing = false; pos = ts.posAt(fx) }

@@ -30,7 +30,7 @@ class UnitsTest {
 
 class DashTest {
     @Test fun defaultsAreTheOriginalLayouts() {
-        assertEquals(listOf("car", "s.charge", "s.health", "s.odo"), Dash.decodePhone(null))
+        assertEquals(listOf("outside", "cabin", "batt", "coolant"), Dash.decodePhone(null))
         assertEquals(listOf("p.car", "p.trip", "p.range", "p.tyres"), Dash.decodeCar(null).map { it.builtin })
         assertEquals(Dash.PHONE_DEFAULT, Dash.decodePhone("nonsense,also"))
     }
@@ -50,12 +50,12 @@ class DashTest {
     }
 
     @Test fun halvesFillLeftThenRightUnlessPinned() {
-        val rows = Dash.rows(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "car", "odo", "gone"))
+        val rows = Dash.rows(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "cellmap", "odo", "gone"))
         assertEquals(listOf(
             Dash.Line("carpic", "soc"), Dash.Line(right = "range"), Dash.Line(left = "outside"), Dash.Line(full = "cabin"),
-            Dash.Line(full = "car"), Dash.Line(left = "odo")), rows)
-        assertEquals(mapOf("carpic" to "l", "soc" to "r", "range" to "r", "outside" to "l", "cabin" to "w", "car" to "w", "odo" to "l"),
-            Dash.sides(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "car", "odo")))
+            Dash.Line(full = "cellmap"), Dash.Line(left = "odo")), rows)
+        assertEquals(mapOf("carpic" to "l", "soc" to "r", "range" to "r", "outside" to "l", "cabin" to "w", "cellmap" to "w", "odo" to "l"),
+            Dash.sides(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "cellmap", "odo")))
     }
 
     @Test fun phoneLayoutKeepsPlacesAndUpdatesOldIds() {

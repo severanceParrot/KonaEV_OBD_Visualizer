@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,74 +38,48 @@ import kotlin.math.roundToInt
 
 private data class Check(val name: String, val value: String, val verdict: String, val color: Color)
 
+/** The battery on one page: health, the 90 cells, how they drift, temperatures and the 12 V battery. */
 @Composable
-fun HealthScreen(s: LiveState, car: CarData, savedAt: Long) = Screen {
-    val live = s.running && s.car.socBms != null // answering now (driving, parked or charging)
-    Header("Health", if (live) "Live from your car" else if (savedAt == 0L) "Not read from the car yet" else "Last read ${agoFmt(savedAt)}")
+fun BatteryScreen(s: LiveState, car: CarData, savedAt: Long) = Screen(hero = 270) {
+    val read = if (s.running && s.car.socBms != null) "Live from your car" else if (savedAt == 0L) "" else "Read ${agoFmt(savedAt)}"
     if (car.socBms == null && car.soh == null) {
-        Panel("No readings yet") {
-            Note("Switch the car on, then tap the Bluetooth button at the top of the Car tab. Within a minute you'll see battery health, every cell voltage, temperatures, the 12 V battery and tyre pressures here.")
-            Note("Readings are kept, so this page still works when the car is parked and the dongle is asleep.")
-        }
+        Lead("Nothing read yet.", "Connect to the car once, and its health, cells and temperatures appear here and stay.")
         return@Screen
     }
-
-    // Hero: battery health ring
-    Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Ring(car.soh, if ((car.soh ?: 100.0) >= 88) Accent else Amber, Modifier.size(150.dp))
-            Column(Modifier.padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(sohVerdict(car.soh), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Note("Battery health")
-                car.soh?.let { Text("≈ ${f(it / 100 * CAPACITY_KWH)} of ${f(CAPACITY_KWH)} kWh", color = Ink, fontSize = 15.sp) }
-                Note("How much the battery holds compared with when it was new.")
-            }
-        }
+    Lead(car.soh?.let { "${f(it)}% of new. ${sohVerdict(it)}." } ?: "Health not read yet.", car.soh?.let { "Holds about ${f(it / 100 * CAPACITY_KWH)} of ${f(CAPACITY_KWH)} kWh. $read." } ?: read)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val per100 = remember { recentPer100(TripStore.listCached(ctx)) }
+    Row {
+        Stat("Full range", "${Units.d(kwhLeft(100.0, car.soh) / per100 * 100).roundToInt()}", Units.dU, Modifier.weight(1f))
+        Stat("Pack", battRange(car.battMinC, car.battMaxC), "", Modifier.weight(1f))
+        Stat("12 V battery", f(car.auxV), "V", Modifier.weight(1f))
     }
 
-    // Checks
+    val cells = car.cells.filterNotNull()
+    Panel(if (cells.size < 10) "Cells" else "All ${cells.size} cells") {
+        if (cells.size < 10) Note("They appear about 30 seconds after connecting.")
+        else {
+            CellMap(car.cells, ripple = true)
+            val lo = car.cells.indexOfFirst { it == cells.min() } + 1; val hi = car.cells.indexOfFirst { it == cells.max() } + 1
+            if (cells.min() == cells.max()) Stat("Every cell", "%.2f".format(cells.min()), "V", Modifier.fillMaxWidth())
+            else Row {
+                Stat("Lowest, #$lo", "%.2f".format(cells.min()), "V", Modifier.weight(1f))
+                Stat("Highest, #$hi", "%.2f".format(cells.max()), "V", Modifier.weight(1f))
+                Stat("Apart", "${((cells.max() - cells.min()) * 1000).roundToInt()}", "mV", Modifier.weight(1f), color = if (cells.max() - cells.min() > .0405) Amber else Ink)
+            }
+            Note("Brighter green is above the average, orange well below it.")
+        }
+    }
     Panel("Checks") {
         checks(car).forEach { c ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(c.color))
-                Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(c.name, color = Ink, fontSize = 15.sp)
-                    Note(c.value)
-                }
+                Column(Modifier.padding(start = 12.dp).weight(1f)) { Text(c.name, color = Ink, fontSize = 15.sp); Note(c.value) }
                 Text(c.verdict, color = c.color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
-
-    // Battery pack: one square per cell
-    Panel("Battery cells") {
-        val cells = car.cells.filterNotNull()
-        if (cells.size < 10) Note("Cell voltages appear after about 30 seconds connected.")
-        else {
-            CellMap(car.cells)
-            val lo = car.cells.indexOfFirst { it == cells.min() } + 1; val hi = car.cells.indexOfFirst { it == cells.max() } + 1
-            if (cells.min() == cells.max()) Stat("Every cell", "%.2f".format(cells.min()), "V", Modifier.fillMaxWidth())
-            else Row {
-                Stat("Lowest", "%.2f".format(cells.min()), "V · #$lo", Modifier.weight(1f))
-                Stat("Highest", "%.2f".format(cells.max()), "V · #$hi", Modifier.weight(1f))
-            }
-            Note("Each square is one of the ${cells.size} cells. White is on the average and grey is further off. The car reports cells in 0.02 V steps, so a well-balanced pack often shows one value.")
-        }
-    }
-
-    // Tyres
-    Panel("Tyres") {
-        val t = car.tyres
-        if (t == null) Note("Tyre readings appear after about 30 seconds connected.")
-        else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(48.dp), horizontalAlignment = Alignment.End) { Tyre(t[0]); Tyre(t[2]) }
-                CarTop(Modifier.padding(horizontal = 16.dp).width(90.dp).height(170.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(48.dp)) { Tyre(t[1]); Tyre(t[3]) }
-            }
-            Note("Front at the top. Check the label on the driver's door frame for the recommended pressure.")
-        }
-    }
+    BatteryTrends(car)
 
     // Temperatures
     Panel("Temperatures") { InsideOutside(car) }
@@ -113,7 +88,6 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long) = Screen {
     // CED − CEC is just the charge level change. They count from when the pack was new, which may not match the odometer.
     Panel("Lifetime") {
         val out = car.cedKwh
-        Stat("Odometer", car.odoKm?.let { "%,d".format(Units.d(it.toDouble()).roundToInt()) } ?: "–", Units.dU, big = true)
         Row {
             Stat("Battery cycles", out?.let { "%,d".format((it / CAPACITY_KWH).roundToInt()) } ?: "–", "full", Modifier.weight(1f))
             Stat("Time switched on", car.opHours?.let { "%,d".format(it.roundToInt()) } ?: "–", "h", Modifier.weight(1f))
@@ -122,10 +96,9 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long) = Screen {
             Stat("Energy out", out?.let { f(it / 1000, 1) } ?: "–", "MWh", Modifier.weight(1f))
             Stat("Energy in", car.cecKwh?.let { f(it / 1000, 1) } ?: "–", "MWh", Modifier.weight(1f))
         }
-        Note("Battery cycles = all energy the battery has given out ÷ ${f(CAPACITY_KWH)} kWh.")
     }
 
-    Note("Readings use community-documented codes for the 2019–2023 Kona Electric. If one looks wrong, use Share debug data in Setup.")
+    Spacer(Modifier.height(4.dp))
 }
 
 private fun checks(c: CarData): List<Check> {
@@ -146,61 +119,27 @@ private fun checks(c: CarData): List<Check> {
 }
 
 @Composable
-fun Ring(pct: Double?, color: Color, modifier: Modifier, small: Boolean = false) = Box(modifier, contentAlignment = Alignment.Center) {
-    val a = remember { Animatable(0f) }
-    LaunchedEffect(pct) { a.animateTo(((pct ?: 0.0) / 100).toFloat(), tween(1200)) }
-    Canvas(Modifier.fillMaxWidth().aspectRatio(1f)) {
-        val sw = (if (small) 9 else 14).dp.toPx()
-        val tl = Offset(sw / 2, sw / 2); val sz = Size(size.width - sw, size.height - sw)
-        drawArc(Edge, 135f, 270f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
-        drawArc(color, 135f, 270f * a.value, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
-    }
-    Text(pct?.let { "${f(it)}%" } ?: "–", color = Ink, fontSize = if (small) 20.sp else 30.sp, fontWeight = if (small) FontWeight.Medium else FontWeight.Bold)
-}
-
-@Composable
-fun CellMap(cells: List<Double?>, ripple: Boolean = false) {
+fun CellMap(cells: List<Double?>, ripple: Boolean = false, aspect: Float? = null) {
     val v = cells.filterNotNull(); val mean = v.average()
     val lo = v.min(); val hi = v.max()
     val cols = 15; val rows = ceil(v.size / cols.toDouble()).toInt()
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) { a.animateTo(1f, tween(if (ripple) 1600 else 900)) }
-    Canvas(Modifier.fillMaxWidth().aspectRatio(cols / rows.toFloat() * 0.9f)) {
+    Canvas(Modifier.fillMaxWidth().aspectRatio(aspect ?: (cols / rows.toFloat() * 0.9f))) {
         val w = size.width / cols; val h = size.height / rows
         v.forEachIndexed { i, x ->
             val dev = ((x - mean) * 1000 / 25).toFloat().coerceIn(-1f, 1f) // ±25 mV = full colour
-            val col = lerp(Ink, Dim, kotlin.math.abs(dev))
+            // the pack's own green: bright above the average, deep below it, orange when well below
+            val col = if (dev < -.8f) Amber else lerp(Color(0xFF16815B), Color(0xFF5CFFC0), (dev + .8f) / 1.8f)
             val tl = Offset((i % cols) * w + w * .1f, (i / cols) * h + h * .1f)
             val shown = ripple || (a.value * v.size) > i
             // ripple: a bright wave sweeps across the columns once, then settles to the real colours
             val wave = if (ripple) (1f - kotlin.math.abs(a.value * (cols + 4) - 2 - i % cols) / 2f).coerceIn(0f, 1f) else 0f
             drawRoundRect(if (!shown) Edge else lerp(col, Color.White, wave), tl, Size(w * .8f, h * .8f), CornerRadius(if (ripple) 3f else 6f))
-            if (x == lo || x == hi) drawRoundRect(Ink, tl, Size(w * .8f, h * .8f), CornerRadius(6f), style = Stroke(3f))
+            if (lo != hi && x == lo && aspect == null) drawRoundRect(Ink, tl, Size(w * .8f, h * .8f), CornerRadius(6f), style = Stroke(3f))
         }
     }
 }
-
-@Composable
-private fun Tyre(t: Pair<Double, Int>) = Column {
-    Text("${Units.pf(t.first)} ${Units.pU}", color = if (t.first >= 32) Ink else Amber, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-    Note(Units.deg(t.second.toDouble()))
-}
-
-/** Simple top-down car outline with four tyres. */
-@Composable
-private fun CarTop(modifier: Modifier) = Canvas(modifier) {
-    val w = size.width; val h = size.height
-    listOf(.2f, .78f).forEach { y ->
-        drawRoundRect(Color(0xFF0A0C0F), Offset(0f, h * y - 16f), Size(18f, 34f), CornerRadius(6f))
-        drawRoundRect(Color(0xFF0A0C0F), Offset(w - 18f, h * y - 16f), Size(18f, 34f), CornerRadius(6f))
-    }
-    drawRoundRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFC4C7CB), Color(0xFF7D8186))),
-        Offset(8f, 0f), Size(w - 16f, h), CornerRadius(w * .35f))
-    drawRoundRect(Color(0xFF0D1117), Offset(18f, h * .26f), Size(w - 36f, h * .2f), CornerRadius(14f))
-    drawRoundRect(Color(0xFF3A4654), Offset(20f, h * .48f), Size(w - 40f, h * .2f), CornerRadius(8f))
-    drawRoundRect(Color(0xFF0D1117), Offset(20f, h * .7f), Size(w - 40f, h * .12f), CornerRadius(12f))
-}
-
 
 /** Four square tiles: inside, outside, battery, coolant. Just the numbers; amber only when the battery is too hot or cold. */
 @Composable
@@ -212,25 +151,27 @@ private fun InsideOutside(car: CarData) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TempTile("Inside", Units.deg(car.indoorC),
-                d?.let { if (it <= -2) "${Units.dt(-it).roundToInt()}° cooler than out" else if (it >= 2) "${Units.dt(it).roundToInt()}° warmer than out" else "Same as outside" }, Ink, Modifier.weight(1f))
-            TempTile("Outside", Units.deg(car.outdoorC), null, Ink, Modifier.weight(1f))
+                d?.let { if (it <= -2) "${Units.dt(-it).roundToInt()}° cooler than out" else if (it >= 2) "${Units.dt(it).roundToInt()}° warmer than out" else "Same as outside" }, Ink, car.indoorC, Modifier.weight(1f))
+            TempTile("Outside", Units.deg(car.outdoorC), null, Ink, car.outdoorC, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TempTile("Battery", batt, when { lo == null || hi == null -> null; battBad && (hi ?: 0) > 40 -> "Warm"; battBad -> "Cold"; else -> "Ideal" },
-                if (battBad) Amber else Ink, Modifier.weight(1f))
-            TempTile("Coolant", Units.deg(car.inletC?.toDouble()), null, Ink, Modifier.weight(1f))
+                if (battBad) Amber else Ink, hi?.toDouble(), Modifier.weight(1f))
+            TempTile("Coolant", Units.deg(car.inletC?.toDouble()), null, Ink, car.inletC?.toDouble(), Modifier.weight(1f))
         }
     }
     if (car.moduleTemps.distinct().size > 1) Note("Modules  " + car.moduleTemps.joinToString("  ·  ") { Units.deg(it.toDouble()) })
 }
 
 @Composable
-private fun TempTile(label: String, value: String, sub: String?, color: Color, modifier: Modifier) = Column(
-    modifier.aspectRatio(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(Bg).padding(16.dp),
+private fun TempTile(label: String, value: String, sub: String?, color: Color, c: Double?, modifier: Modifier) = Column(
+    modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(tempColor(c).copy(alpha = .2f)).padding(14.dp),
 ) {
-    Text(label.uppercase(), color = Dim, fontSize = 11.sp, letterSpacing = 1.5.sp)
-    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+    Text(label, color = Soft, fontSize = 13.sp)
     // a range like "27–28°" is too wide for 44 sp in a tile and wrapped onto itself
-    Text(value, color = color, fontSize = if (value.length > 4) 34.sp else 44.sp, fontWeight = FontWeight.Light, maxLines = 1, softWrap = false)
-    Text(sub ?: "", color = Dim, fontSize = 12.sp)
+    Text(value, color = color, fontSize = if (value.length > 4) 30.sp else 38.sp, lineHeight = 44.sp, maxLines = 1, softWrap = false)
+    Text(sub ?: " ", color = Soft, fontSize = 13.sp, maxLines = 1)
 }
+
+/** Blue when cold, green when mild, orange when hot. */
+fun tempColor(c: Double?) = when { c == null -> Dim; c < 24 -> lerp(Blue, Green, ((c - 5) / 19).coerceIn(0.0, 1.0).toFloat()); else -> lerp(Green, Amber, ((c - 24) / 12).coerceIn(0.0, 1.0).toFloat()) }

@@ -1,7 +1,5 @@
 package com.akki.konatrip
 
-import android.graphics.BitmapFactory
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -10,39 +8,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,29 +37,19 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * The charge happening now, all from the car's own readings: see-through Kona with the charge running into its cells,
- * battery %, power, time to 80 % and full, and the level to be told at. Shown only while [TripService] sees one.
+ * The charge happening now, all from the car's own readings, under the see-through Kona on the [Stage]: battery %, power, time to 80 % and full, and the level to be told at. Shown only while [TripService] sees one.
  */
 @Composable
-fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, still: Boolean = false, details: () -> Unit) = Column {
+fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, details: () -> Unit) = Column {
     val ctx = LocalContext.current
     val soc = s.socTo
     var alert by remember { mutableIntStateOf(Prefs.chargeAlert(ctx)) }
-    // edge to edge, past the page's 16 dp margins and top padding
-    ChargingCar(s.dc, still, Modifier.layout { m, k ->
-        val extra = 16.dp.roundToPx()
-        val p = m.measure(Constraints.fixedWidth(k.maxWidth + 2 * extra))
-        layout(k.maxWidth, p.height - extra) { p.place(-extra, -extra) }
-    })
-    Row(Modifier.fillMaxWidth().offset(y = (-28).dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text("${soc.roundToInt()}", color = Ink, fontSize = 84.sp, lineHeight = 84.sp, letterSpacing = (-3).sp)
         Text("%", color = Soft, fontSize = 28.sp, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
         Spacer(Modifier.weight(1f))
@@ -110,44 +85,12 @@ fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, still:
 }
 
 /** Rotates hue by 45° (the frames are rendered green), for the blue of fast charging. */
-private val toBlue = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+internal val toBlue = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
     0.619f, -0.296f, 0.677f, 0f, 0f,
     0.164f, 1.016f, -0.179f, 0f, 0f,
     -0.494f, 0.715f, 0.779f, 0f, 0f,
     0f, 0f, 0f, 1f, 0f,
 )))
-
-/** Pre-rendered frames of light running along the cable into the cells. Faster on a fast charger; still if animations are off. */
-@Composable
-private fun ChargingCar(dc: Boolean, still: Boolean, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val frames by produceState(emptyList<ImageBitmap>()) {
-        val names = ctx.assets.list("charge")!!.sorted()
-        fun load(n: String) = ctx.assets.open("charge/$n").use { BitmapFactory.decodeStream(it)!!.asImageBitmap() }
-        if (still) { value = listOf(load(names.first())); return@produceState }
-        value = withContext(Dispatchers.IO) { listOf(load(names.first())) } // something to see at once
-        value = withContext(Dispatchers.IO) { names.map(::load) }
-    }
-    var at by remember { mutableFloatStateOf(0f) }
-    val moving = !still && remember { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
-    if (moving) LaunchedEffect(dc) {
-        var last = withFrameNanos { it }
-        while (true) withFrameNanos { now -> at = (at + (now - last) / 1e9f * if (dc) 46 else 20) % 24; last = now }
-    }
-    val glow = if (dc) ChargeBlue else ChargeGreen
-    Canvas(modifier.aspectRatio(680f / 640f).clipToBounds().semantics { contentDescription = "Your Kona charging" }) {
-        val c = Offset(size.width / 2, size.height * .5f)
-        drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = .30f), Color.Transparent), c, size.width * .62f), size.width * .62f, c)
-        val img = frames.getOrNull(at.toInt().coerceAtMost(frames.size - 1).coerceAtLeast(0)) ?: return@Canvas
-        val h = (size.width * img.height / img.width).toInt()
-        drawImage(img, dstSize = IntSize(size.width.toInt(), h), dstOffset = androidx.compose.ui.unit.IntOffset(0, (size.height - h).toInt()),
-            colorFilter = if (dc) toBlue else null, filterQuality = FilterQuality.Medium)
-        // the render has its own floor light: fade it out instead of ending on a hard line
-        val top = size.height * .12f; val foot = size.height * .74f
-        drawRect(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0f)), 0f, top), size = Size(size.width, top))
-        drawRect(Brush.verticalGradient(listOf(Bg.copy(alpha = 0f), Bg), foot, size.height - 2f), Offset(0f, foot), Size(size.width, size.height - foot + 1f))
-    }
-}
 
 /** Battery level, and a handle at the % to be told at (50 to 100). */
 @Composable

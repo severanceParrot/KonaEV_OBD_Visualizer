@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,7 +102,9 @@ fun TripsScreen(live: LiveState, startView: Int = 0, open: (TripSummary) -> Unit
     var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the log, then week, month, year
     var back by rememberSaveable { mutableIntStateOf(0) } // how many weeks, months or years ago
     var sort by rememberSaveable { mutableIntStateOf(0) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val list = rememberLazyListState()
+    ScrollsCar(list)
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(52), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Header("Trip log", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total") }
         if (trips.isEmpty()) {
             item { Panel { Note("No trips yet. With the adapter plugged in and chosen in Setup, your next drive appears here with its route, speed, temperatures and battery data.") } }
@@ -241,8 +244,8 @@ private fun TripCard(t: TripSummary, tariff: Double, withDate: Boolean, onClick:
     val ctx = LocalContext.current
     val route by produceState<List<Pair<Double, Double>>>(emptyList(), t.id) { value = withContext(Dispatchers.IO) { runCatching { TripStore.route(ctx, t.id) }.getOrDefault(emptyList()) } }
     val places by produceState<Pair<String, String>?>(null, t.id) { value = withContext(Dispatchers.IO) { TripStore.places(ctx, t.id) } }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardC).clickable(onClick = onClick).padding(14.dp)) {
-        RouteThumb(route, consColor(t.per100), Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)).background(Bg))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(lit()).clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        RouteThumb(route, consColor(t.per100), Modifier.size(76.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF15202F)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
@@ -250,8 +253,8 @@ private fun TripCard(t: TripSummary, tariff: Double, withDate: Boolean, onClick:
             Text((if (withDate) SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(t.start)) else "") + "${hm(t.start)}, ${durFmt(t.minutes)}" +
                 if (t.socStart.isNaN() || t.socEnd.isNaN()) "" else ", ${t.socStart.roundToInt()} to ${t.socEnd.roundToInt()}%", color = Dim, fontSize = 14.sp)
             FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                listOfNotNull(Units.df(t.km), if (t.per100.isNaN()) null else "${Units.ef(t.per100)} ${Units.eU}", "₹${rupees(t.kwh * tariff * 1.1)}",
-                    t.outdoorC.takeIf { !it.isNaN() }?.let { "${Units.deg(it)} out" }).forEach { Text(it, color = Soft, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                listOfNotNull(Units.df(t.km) to Ink, if (t.per100.isNaN()) null else "${Units.ef(t.per100)} ${Units.eU}" to consColor(t.per100), "₹${rupees(t.kwh * tariff * 1.1)}" to Soft,
+                    t.outdoorC.takeIf { !it.isNaN() }?.let { Units.deg(it) to tempColor(it) }).forEach { (v, c) -> Text(v, color = c, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
     }

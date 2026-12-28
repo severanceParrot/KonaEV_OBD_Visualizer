@@ -154,7 +154,7 @@ object TripExport {
         append("- `trips/<id>.csv`: every logged sample of that trip. Header row names the columns below; empty or NaN = not read at that moment. Older trips lack the newer columns.\n")
         append("- `charges.csv`: charging sessions (time, % from and to, kWh, peak kW, 1 = watched live, price typed in, place).\n")
         append("- `charge-readings/<start>.csv`: a reading every 10 s during live-watched charges (t, soc %, kW, battery min/max °C).\n")
-        append("- `logbook.json`: services and jobs typed in on the Upkeep tab.\n\n")
+        append("- `logbook.json`: services and jobs typed in by the owner.\n\n")
         append("## Sample columns\n")
         (listOf("t") + Sample.COLS).forEach { append("- `$it`: ${COLUMNS[it] ?: ""}\n") }
     }

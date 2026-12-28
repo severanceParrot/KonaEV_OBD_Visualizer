@@ -105,7 +105,6 @@ object Widgets {
         Widget("speed", "Speed", "Car") { s -> Reading(f(s.live.kmh?.takeIf { s.live.recording }?.let { Units.spd(it) } ?: 0.0, 0), Units.sU) },
         Widget("power", "Power", "Car") { s -> Reading(f(s.live.car.powerKw, 0), "kW", "Live, minus = regen") },
         Widget("aux", "12 V battery", "Car") { s -> Reading(f(s.car.auxV), "V", null, (s.car.auxV ?: 13.0) < 12.2) },
-        Widget("car", "Car with tyre pressures", "Car", big = true) { s -> Reading(if (s.ready) "READY" else "OFF") },
         // ---- Battery ----
         Widget("soc", "Battery level", "Battery") { s -> Reading(s.soc?.let { "${it.roundToInt()}" } ?: "––", "%", null, (s.soc ?: 100.0) <= 15, s.soc?.let { it / 100 }) },
         Widget("range", "Range", "Battery") { s -> Reading(s.rangeKm?.let { "${Units.d(it).roundToInt()}" } ?: "––", Units.dU, "At ${Units.ef(s.per100)} ${Units.eU}") },
@@ -146,10 +145,6 @@ object Widgets {
             Reading(s.car.tyres?.let { t -> pairs(t.map { Units.deg(it.second.toDouble()) }) } ?: "––", "", "Front L R · rear L R")
         },
         tyre(0), tyre(1), tyre(2), tyre(3),
-        // ---- The original Car tab, as whole sections ----
-        Widget("s.charge", "Range and charge", "Original sections", big = true, phoneOnly = true) { s -> Reading(s.rangeKm?.let { "${Units.d(it).roundToInt()}" } ?: "––", Units.dU) },
-        Widget("s.health", "Battery health and cells", "Original sections", big = true, phoneOnly = true) { s -> Reading(f(s.car.soh), "%") },
-        Widget("s.odo", "Odometer, cycles and 12 V", "Original sections", big = true, phoneOnly = true) { s -> Reading(s.car.odoKm?.let { "%,d".format(Units.d(it.toDouble()).roundToInt()) } ?: "––", Units.dU) },
     )
     private val byId = all.associateBy { it.id }
     /** Ids from 0.31, when trip readings followed the trip being driven, else the last one. */
@@ -199,7 +194,8 @@ object Dash {
     /** Where each id ends up: "l", "r" or "w". */
     fun sides(tokens: List<String>) = rows(tokens).flatMap { l -> listOfNotNull(l.left?.to("l"), l.right?.to("r"), l.full?.to("w")) }.toMap()
 
-    val PHONE_DEFAULT = listOf("car", "s.charge", "s.health", "s.odo")
+    /** Your own readings, below the home screen's cards. */
+    val PHONE_DEFAULT = listOf("outside", "cabin", "batt", "coolant")
     val BUILTIN = linkedMapOf("p.car" to "Car", "p.trip" to "Current trip", "p.range" to "Range since full charge", "p.tyres" to "Tyres and temperatures")
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */

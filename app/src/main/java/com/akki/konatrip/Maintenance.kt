@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -201,12 +202,12 @@ object CareAlerts {
         val on = trips.mapNotNull { stats[it.id]?.auxOn?.takeIf { v -> !v.isNaN() && v < AUX_CHARGING_V } }
         val now = System.currentTimeMillis()
         if (spreadAlert(trips, stats, now)) post(c, "spread", 1, "Battery cells are drifting apart",
-            "The cells have ended every trip this week more than 40 mV apart. See Maintenance → Battery.")
+            "The cells have ended every trip this week more than 40 mV apart. Open Battery in the app.")
         if (auxAlert(on)) post(c, "aux", 2, "12 V battery looks weak", "It read ${f(on.first())} V at switch-on. Have it tested.")
         Logbook.reminders(Logbook.list(c)).filter { it.soon(odo, now) }.forEachIndexed { i, r ->
             val left = r.kmLeft(odo)?.let { if (it <= 0) "due now" else "due in ${"%,d".format(it)} km" }
                 ?: r.daysLeft(now)?.let { if (it <= 0) "due now" else "due in $it days" } ?: "due soon"
-            post(c, "due-${r.key}-${r.last.id}", 3 + i, "${r.name} $left", "Last done ${dayFmt(r.last.date)}. See Maintenance.")
+            post(c, "due-${r.key}-${r.last.id}", 3 + i, "${r.name} $left", "Last done ${dayFmt(r.last.date)}. ")
         }
     }
 
@@ -225,44 +226,135 @@ object CareAlerts {
 fun dayFmt(t: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(t))
 private fun km(v: Int) = "%,d".format(v)
 
-// ---------- Screen ----------
+// ---------- Tyres ----------
 
-@Composable
-fun MaintenanceScreen(car: CarData, startPart: Int = 0, startOpen: Long? = null) {
-    val ctx = LocalContext.current
-    var part by rememberSaveable { mutableIntStateOf(startPart) }
-    var edits by remember { mutableIntStateOf(0) }
-    val log = remember(edits) { Logbook.list(ctx) }
-    var editing by remember { mutableStateOf<LogEntry?>(null) }
-    var openId by rememberSaveable { mutableStateOf(startOpen) }
-    val odo = car.odoKm
-    fun saved(e: LogEntry?) { editing = null; edits++ ; if (e == null) openId = null }
-
-    androidx.activity.compose.BackHandler(openId != null) { openId = null }
-    val open = log.firstOrNull { it.id == openId }
-    Box(Modifier.fillMaxSize()) {
-        if (open != null) ServiceVisit(open, { openId = null }) { editing = open }
-        else Screen {
-            Header("Maintenance", odo?.let { "Odometer ${km(it)} km" })
-            Segments(listOf("Battery", "Car logs", "Service"), part) { part = it }
-            when (part) {
-                0 -> BatteryPart(car, log)
-                1 -> CarLogs(log, odo) { editing = it }
-                else -> ServiceList(log, odo) { openId = it.id }
-            }
-            if (part > 0) Spacer(Modifier.height(72.dp))
-        }
-        if (part > 0 && open == null) Text("+ Add", color = Bg, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(16.dp)).background(Blue)
-                .clickable { editing = newEntry(if (part == 1) "rotation" else "service", odo, log) }.padding(horizontal = 18.dp, vertical = 14.dp))
-    }
-    editing?.let { e ->
-        if (e.kind == "service") EditService(e, log.any { it.id == e.id }, { editing = null }, { Logbook.save(ctx, it); saved(it) }) { Logbook.delete(ctx, e.id); saved(null) }
-        else EditCarLog(e, log.any { it.id == e.id }, { editing = null }, { Logbook.save(ctx, it); saved(it) }) { Logbook.delete(ctx, e.id); saved(null) }
+/** Km and time left, whichever comes first: "in 1,398 km", "in 48 days", "due now". */
+fun Reminder.leftText(odo: Int?, now: Long): String {
+    val k = kmLeft(odo); val d = daysLeft(now)
+    return when {
+        (k ?: 1) <= 0 || (d ?: 1) <= 0 -> "due now"
+        k != null && (d == null || k < d * 40) -> "in ${km(k)} km"
+        d != null -> if (d < 60) "in $d days" else "in ${(d / 30.4).roundToInt()} months"
+        else -> "needs the odometer"
     }
 }
 
-private fun newEntry(kind: String, odo: Int?, log: List<LogEntry>): LogEntry {
+/** How much of the interval is used up. */
+@Composable
+fun DueRing(used: Float, soon: Boolean, modifier: Modifier) = Canvas(modifier) {
+    val w = 5.dp.toPx(); val s = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+    drawArc(Color.White.copy(alpha = .12f), 0f, 360f, false, Offset(w / 2, w / 2), s, style = Stroke(w))
+    drawArc(if (soon || used > .8f) Amber else Soft, -90f, 360f * used, false, Offset(w / 2, w / 2), s, style = Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+}
+
+@Composable
+private fun DueRow(r: Reminder, odo: Int?, now: Long) = Row(verticalAlignment = Alignment.CenterVertically) {
+    DueRing(r.used(odo, now), r.soon(odo, now), Modifier.size(42.dp))
+    Column(Modifier.padding(start = 14.dp)) {
+        Text(r.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text(r.leftText(odo, now).replaceFirstChar(Char::uppercase), color = if (r.soon(odo, now)) Amber else Soft, fontSize = 14.sp)
+    }
+}
+
+/** The logbook as this page keeps it, with the editor that opens on [editing]. */
+@Composable
+private fun rememberLog(editing: LogEntry?, done: (deleted: Boolean) -> Unit): List<LogEntry> {
+    val ctx = LocalContext.current; var edits by remember { mutableIntStateOf(0) }
+    val log = remember(edits) { Logbook.list(ctx) }
+    editing?.let { e -> LogEditor(e, log.any { it.id == e.id }, { done(false) }) { edits++; done(it) } }
+    return log
+}
+
+@Composable
+fun LogEditor(e: LogEntry, exists: Boolean, dismiss: () -> Unit, done: (deleted: Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val save = { it: LogEntry -> Logbook.save(ctx, it); done(false) }; val delete = { Logbook.delete(ctx, e.id); done(true) }
+    if (e.kind == "service") EditService(e, exists, dismiss, save, delete) else EditCarLog(e, exists, dismiss, save, delete)
+}
+
+private val TYRE_JOBS = setOf("rotation", "tyres")
+
+/** The car from above with each wheel's pressure beside it, the set's age, and every tyre job. */
+@Composable
+fun TyresScreen(car: CarData, savedAt: Long) {
+    var editing by remember { mutableStateOf<LogEntry?>(null) }
+    val log = rememberLog(editing) { editing = null }
+    val now = System.currentTimeMillis(); val odo = car.odoKm; val t = car.tyres
+    Screen(hero = 0) {
+        Box(Modifier.fillMaxWidth().height(376.dp)) {
+            t?.forEachIndexed { i, (psi, c) ->
+                Column(Modifier.align(if (i % 2 == 0) Alignment.TopStart else Alignment.TopEnd).padding(top = if (i < 2) 102.dp else 240.dp), horizontalAlignment = if (i % 2 == 0) Alignment.Start else Alignment.End) {
+                    Text(Units.pf(psi), color = if (psi < LOW_PSI) Amber else Ink, fontSize = 34.sp, lineHeight = 36.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (psi < LOW_PSI) "Low, ${Units.deg(c.toDouble())}" else Units.deg(c.toDouble()), color = Soft, fontSize = 14.sp)
+                }
+            }
+        }
+        val low = t?.indices?.filter { t[it].first < LOW_PSI }.orEmpty()
+        Lead(when { t == null -> "Pressures not read yet."; low.isEmpty() -> "All four are fine."; low.size == 1 -> "${WHEELS[low[0]]} is low."; else -> "${low.size} tyres are low." },
+            if (t == null) "They appear about 30 seconds after connecting." else "In ${Units.pU}, read ${agoFmt(savedAt)}. The right pressure is on the driver's door frame.")
+        BigButton("Log a tyre job", Icons24.PLUS) { editing = newEntry("rotation", odo, log) }
+        val set = log.filter { it.kind == "tyres" }.maxByOrNull { it.date }
+        if (set != null) Panel("This set") {
+            Row {
+                Stat("Driven", if (odo != null && set.odo != null) km(odo - set.odo) else "–", "km", Modifier.weight(1f), big = true)
+                Stat("Age", ageFmt(now - set.date), "", Modifier.weight(1f), big = true)
+            }
+        }
+        Logbook.reminders(log).firstOrNull { it.key == "rotation" }?.let { Panel { DueRow(it, odo, now) } }
+        val jobs = log.filter { it.kind in TYRE_JOBS }
+        if (jobs.isNotEmpty()) Panel("Tyre history") { jobs.forEachIndexed { i, e -> if (i > 0) Divider(); Row2(if (e.kind == "rotation") e.title.ifBlank { "Swapped around" } else e.label, entrySub(e), rs(e.total)) { editing = e } } }
+    }
+}
+
+// ---------- Service ----------
+
+/** What is due, what the car costs, and every visit and job but the tyres'. */
+@Composable
+fun ServiceScreen(car: CarData, startOpen: Long? = null) {
+    val ctx = LocalContext.current
+    var editing by remember { mutableStateOf<LogEntry?>(null) }
+    var openId by rememberSaveable { mutableStateOf(startOpen) }
+    val log = rememberLog(editing) { deleted -> editing = null; if (deleted) openId = null }
+    val now = System.currentTimeMillis(); val odo = car.odoKm
+    androidx.activity.compose.BackHandler(openId != null) { openId = null }
+    log.firstOrNull { it.id == openId }?.let { e -> CoversStage(); ServiceVisit(e, { openId = null }) { editing = e }; return }
+    Screen(hero = 296) {
+        val due = Logbook.reminders(log).sortedByDescending { it.used(odo, now) }
+        val soon = due.filter { it.soon(odo, now) }
+        Lead(when { log.isEmpty() -> "Nothing logged yet."; soon.isNotEmpty() -> "${soon[0].name} is ${soon[0].leftText(odo, now).let { if (it == "due now") it else "due $it" }}."; due.isEmpty() -> "No reminders set."; else -> "Nothing due. ${due[0].name} is next." },
+            if (log.isEmpty()) "Log a visit or a job, and it reminds you when the next one is due." else odo?.let { "${km(it)} km on the clock." })
+        BigButton("Log a service", Icons24.PLUS) { editing = newEntry("service", odo, log) }
+        if (due.isNotEmpty()) Panel("Coming up") { due.forEach { DueRow(it, odo, now) } }
+        val from = now - 365 * 86_400_000L
+        val energy = remember { TripStore.listCached(ctx).filter { it.start >= from }.sumOf { it.kwh } * Prefs.tariff(ctx) * 1.1 }
+        val year = log.filter { it.date >= from }
+        CostPanel(listOf(Triple("Tyres", year.filter { it.kind in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, Amber), Triple("Service", year.filter { it.kind == "service" }.sumOf { it.total ?: 0.0 }, Blue),
+            Triple("Other", year.filter { it.kind != "service" && it.kind !in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, Soft), Triple("Electricity", energy, Green)).filter { it.second >= 1 })
+        val jobs = log.filter { it.kind !in TYRE_JOBS }
+        if (jobs.isNotEmpty()) Panel("History") {
+            jobs.forEachIndexed { i, e -> if (i > 0) Divider()
+                Row2(e.label, listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.place.takeIf { it.isNotBlank() }).joinToString(", "), rs(e.total)) { if (e.kind == "service") openId = e.id else editing = e } }
+        }
+    }
+}
+
+/** Where the money went in the last 12 months: what was logged, plus electricity for the recorded trips. */
+@Composable
+private fun CostPanel(parts: List<Triple<String, Double, Color>>) {
+    if (parts.isEmpty()) return
+    val sum = parts.sumOf { it.second }
+    Panel("Last 12 months") {
+        Text("₹${rupees(sum)}", color = Ink, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            parts.forEach { (_, v, c) -> Box(Modifier.weight((v / sum).toFloat().coerceAtLeast(.02f)).height(16.dp).clip(RoundedCornerShape(5.dp)).background(c)) }
+        }
+        parts.chunked(2).forEach { r -> Row { r.forEach { (n, v, c) -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(c)); Text("$n ₹${rupees(v)}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp)) } }
+            if (r.size == 1) Spacer(Modifier.weight(1f)) } }
+    }
+}
+
+fun newEntry(kind: String, odo: Int?, log: List<LogEntry>): LogEntry {
     val (k, m) = Logbook.DEFAULTS[kind] ?: (null to null)
     // keep the interval the owner set last time
     val prev = log.filter { it.kind == kind }.maxByOrNull { it.date }
@@ -284,106 +376,13 @@ private fun Row2(title: String, sub: String, right: String, onClick: (() -> Unit
 }
 
 @Composable
-private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF222222)))
-
-@Composable
-private fun Caption(s: String) = Text(s.uppercase(), color = Dim, fontSize = 12.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
-
-@Composable
-private fun UsedBar(frac: Float, warn: Boolean) = Canvas(Modifier.fillMaxWidth().height(6.dp)) {
-    drawRoundRect(Edge, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-    drawRoundRect(if (warn) Amber else Ink, size = size.copy(width = size.width * frac), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-}
+private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
 
 private fun rs(v: Double?) = v?.let { "₹" + rupees(it) } ?: "–"
-private fun entrySub(e: LogEntry) = listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.note.takeIf { it.isNotBlank() }).joinToString(" · ")
-
-// ---------- Car logs ----------
+private fun entrySub(e: LogEntry) = listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.note.takeIf { it.isNotBlank() }).joinToString(", ")
 
 @Composable
-private fun CarLogs(log: List<LogEntry>, odo: Int?, edit: (LogEntry) -> Unit) {
-    val now = System.currentTimeMillis()
-    val jobs = log.filter { it.kind != "service" }
-    val due = Logbook.reminders(log).filter { it.key != "service" }
-    if (jobs.isEmpty()) { Panel { Note("Log tyre rotations, new tyres, 12 V battery swaps, coolant and anything else done to the car. Each entry can remind you when the next one is due, by km or by time.") }; return }
-    if (due.isNotEmpty()) Panel("Coming up") { due.forEach { r -> ReminderRow(r, odo, now) } }
-    listOf("Tyres" to setOf("rotation", "tyres"), "12 V battery" to setOf("battery12v"), "Coolant" to setOf("coolant"), "Other" to setOf("other")).forEach { (cap, kinds) ->
-        val l = jobs.filter { it.kind in kinds }; if (l.isEmpty()) return@forEach
-        Caption(cap)
-        Panel {
-            l.forEachIndexed { i, e ->
-                if (i > 0) Divider()
-                val t = when (e.kind) { "rotation" -> "Rotation"; "battery12v" -> e.title.ifBlank { "Replaced" }; "coolant" -> e.title.ifBlank { "Coolant changed" }; else -> e.label }
-                Row2(t, entrySub(e), rs(e.total)) { edit(e) }
-            }
-        }
-    }
-    Note("₹${rupees(jobs.sumOf { it.total ?: 0.0 })} logged in total. Tap an entry to change or delete it.")
-}
-
-@Composable
-private fun ReminderRow(r: Reminder, odo: Int?, now: Long) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    val kmLeft = r.kmLeft(odo); val days = r.daysLeft(now)
-    val every = listOfNotNull(r.last.everyKm?.let { "Every ${km(it)} km" }, r.last.everyMonths?.let { if (it % 12 == 0) "every ${it / 12} ${if (it == 12) "year" else "years"}" else "every $it months" })
-        .joinToString(" or ").replaceFirstChar { it.uppercase() }
-    val last = r.last.odo?.takeIf { r.last.everyKm != null }?.let { "last at ${km(it)} km" } ?: "last ${dayFmt(r.last.date)}"
-    val (v, u) = when {
-        kmLeft != null && (days == null || kmLeft < days * 40) -> if (kmLeft <= 0) "Due" to "now" else km(kmLeft) to "km"
-        days != null -> when { days <= 0 -> "Due" to "now"; days < 60 -> "$days" to "days"; else -> "${(days / 30.4).roundToInt()}" to "months" }
-        else -> "–" to ""
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(r.name, color = Ink, fontSize = 15.sp); Note("$every · $last") }
-        Text(v, color = if (r.soon(odo, now)) Amber else Ink, fontSize = 20.sp, fontWeight = FontWeight.Light)
-        if (u.isNotEmpty()) Text(" $u", color = Dim, fontSize = 13.sp)
-    }
-    UsedBar(r.used(odo, now), r.soon(odo, now))
-}
-
-// ---------- Service ----------
-
-@Composable
-private fun ServiceList(log: List<LogEntry>, odo: Int?, open: (LogEntry) -> Unit) {
-    val now = System.currentTimeMillis()
-    val visits = log.filter { it.kind == "service" }
-    if (visits.isEmpty()) { Panel { Note("Log each service visit with what it cost, and if you like, item by item. Kona Trips then tells you when the next one is due.") }; return }
-    Logbook.reminders(log).firstOrNull { it.key == "service" }?.let { r ->
-        Panel("Next service") {
-            val kmLeft = r.kmLeft(odo)
-            Row {
-                if (r.dueKm != null) Stat("In", kmLeft?.let { if (it <= 0) "Due" else km(it) } ?: "–", if ((kmLeft ?: 1) > 0) "km" else "now", Modifier.weight(1f), big = true,
-                    color = if (r.soon(odo, now)) Amber else Ink)
-                r.dueDate?.let { Stat(if (r.dueKm != null) "Or by" else "By", SimpleDateFormat("MMM", Locale.getDefault()).format(Date(it)),
-                    SimpleDateFormat("yyyy", Locale.getDefault()).format(Date(it)), Modifier.weight(1f), big = true) }
-            }
-            UsedBar(r.used(odo, now), r.soon(odo, now))
-            Note(listOfNotNull(r.last.everyKm?.let { "Every ${km(it)} km" }, r.last.everyMonths?.let { "$it months" }).joinToString(" or ") +
-                (if (r.dueKm != null && r.dueDate != null) ", whichever comes first." else ".") + " Change it in the latest service.")
-        }
-    }
-    Panel {
-        val spent = visits.sumOf { it.total ?: 0.0 }
-        val kmSpan = visits.mapNotNull { it.odo }.let { if (odo != null) it + odo else it }.let { if (it.size >= 2) it.max() - it.min() else 0 }
-        Row {
-            Stat("Spent on service", "₹" + rupees(spent), "", Modifier.weight(1.3f))
-            Stat("Per km", if (kmSpan > 500) "₹" + f(spent / kmSpan, 2) else "–", "", Modifier.weight(1f))
-            Stat("Visits", "${visits.size}", "", Modifier.weight(.7f))
-        }
-    }
-    visits.groupBy { Calendar.getInstance().apply { timeInMillis = it.date }.get(Calendar.YEAR) }.forEach { (y, l) ->
-        Caption("$y")
-        Panel {
-            l.forEachIndexed { i, e ->
-                if (i > 0) Divider()
-                Row2(e.label, listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.place.takeIf { it.isNotBlank() },
-                    e.items.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "item" else "items"}" }).joinToString(" · "), rs(e.total)) { open(e) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServiceVisit(e: LogEntry, back: () -> Unit, edit: () -> Unit) = Screen {
+private fun ServiceVisit(e: LogEntry, back: () -> Unit, edit: () -> Unit) = Screen(cover = true) {
     Text("‹ Service", color = Ink, fontSize = 15.sp, modifier = Modifier.clickable(onClick = back).padding(vertical = 6.dp))
     Header(e.label, listOfNotNull(SimpleDateFormat("EEE d MMM yyyy", Locale.getDefault()).format(Date(e.date)), e.place.takeIf { it.isNotBlank() }).joinToString(" · "))
     Panel { Row {
@@ -534,8 +533,9 @@ private fun EditService(e: LogEntry, exists: Boolean, dismiss: () -> Unit, save:
 // ---------- Battery: cell balance and the 12 V battery over time ----------
 
 @Composable
-private fun BatteryPart(car: CarData, log: List<LogEntry>) {
+fun BatteryTrends(car: CarData) {
     val ctx = LocalContext.current
+    val log = remember { Logbook.list(ctx) }
     val data by produceState<Pair<List<TripSummary>, List<TripStats>>?>(null) {
         value = withContext(Dispatchers.IO) { TripStore.list(ctx).let { it to TripStats.all(ctx, it) } }
     }
@@ -543,18 +543,9 @@ private fun BatteryPart(car: CarData, log: List<LogEntry>) {
     val trips = data?.first.orEmpty(); val stats = data?.second.orEmpty().associateBy { it.id }
     val recent = trips.filter { it.start >= from }.sortedBy { it.start }
 
-    Panel("Cell balance") {
+    Panel("Cell spread, 90 days") {
         val cells = car.cells.filterNotNull()
-        val spread = if (cells.size > 10) (cells.max() - cells.min()) * 1000 else car.cellMaxV?.let { hi -> car.cellMinV?.let { (hi - it) * 1000 } }
         val alert = spreadAlert(trips, stats, now)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Stat("Spread now", spread?.roundToInt()?.toString() ?: "–", "mV", Modifier.weight(1.1f), big = true, color = if (alert || (spread ?: 0.0) > 40.5) Amber else Ink)
-            if (cells.size > 10) {
-                val lo = car.cells.indexOfFirst { it == cells.min() } + 1; val hi = car.cells.indexOfFirst { it == cells.max() } + 1
-                Stat("Lowest", "%.2f".format(cells.min()), "V · #$lo", Modifier.weight(1f))
-                Stat("Highest", "%.2f".format(cells.max()), "V · #$hi", Modifier.weight(1f))
-            }
-        }
         if (alert) {
             val lo = cells.takeIf { it.size > 10 }?.let { c -> car.cells.indexOfFirst { it == c.min() } + 1 }
             Row(Modifier.fillMaxWidth()) {
@@ -564,13 +555,11 @@ private fun BatteryPart(car: CarData, log: List<LogEntry>) {
                     color = Ink, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 12.dp))
             }
         }
-        if (cells.size > 10) CellMap(car.cells)
         val pts = recent.mapNotNull { t -> stats[t.id]?.spreadMv?.takeIf { !it.isNaN() }?.let { t.end to it } }
-        Text("SPREAD OVER 90 DAYS, mV", color = Dim, fontSize = 11.sp, letterSpacing = 1.sp)
         if (data == null) Note("Reading your trips…")
         else if (pts.isEmpty()) Note("Appears after your first trip with the dongle connected.")
         else TrendChart(pts, from, now, limit = 40.0, limitLabel = "check above 40", yt = (0..maxOf(60, ((pts.maxOf { it.second } + 19) / 20).toInt() * 20) step 20).map { it.toDouble() }, steps = true)
-        Note("Highest minus lowest cell at the end of each trip. The car reports cells in 20 mV steps, so the line moves in steps. Under 40 mV is healthy; you'll get a notification if it stays above 40 mV for a week.")
+        Note("mV between highest and lowest cell after each trip. Under 40 is healthy.")
     }
 
     Panel("12 V battery") {
@@ -583,12 +572,12 @@ private fun BatteryPart(car: CarData, log: List<LogEntry>) {
         }
         Note(when {
             weak -> "Weak. It has read under 12.2 V at the last three switch-ons. Have it tested; a weak 12 V battery can stop the car from starting."
-            lastOn != null && lastOn >= 12.4 -> "Healthy. While the car is on it charges the 12 V battery, so “Now” reads high. The switch-on reading is the one that shows its health."
+            lastOn != null && lastOn >= 12.4 -> "Healthy. The switch-on reading is the one that counts; the car charges it while on."
             lastOn != null -> "A little low. Short trips and long parking pull it down; watch whether it recovers."
-            else -> "The car starts charging the 12 V battery within seconds of switching on, so the first reading is often already above 13 V. A switch-on reading shows here when the dongle catches one."
+            else -> "No switch-on reading caught yet. While the car is on it charges this battery, so “Now” reads high."
         })
         if (on.isNotEmpty()) {
-            Text("SWITCH-ON VOLTAGE, LAST 90 DAYS, V", color = Dim, fontSize = 11.sp, letterSpacing = 1.sp)
+            Text("Volts at switch-on, 90 days", color = Dim, fontSize = 13.sp)
             TrendChart(on, from, now, limit = 12.2, limitLabel = "weak below 12.2", yt = listOf(11.0, 11.5, 12.0, 12.5, 13.0).filter { it >= minOf(11.5, on.minOf { it.second } - .4) }, steps = false)
         }
         val replaced = log.filter { it.kind == "battery12v" }.maxByOrNull { it.date }
@@ -597,8 +586,7 @@ private fun BatteryPart(car: CarData, log: List<LogEntry>) {
             Stat("Lowest", on.minOfOrNull { it.second }?.let { f(it) } ?: "–", "V", Modifier.weight(1f))
             Stat("Age", replaced?.let { ageFmt(now - it.date) } ?: "–", "", Modifier.weight(1f))
         }
-        Note((if (replaced == null) "Log your 12 V battery under Car logs to see its age. " else "Age is from your last 12 V replacement under Car logs. ") +
-            "12.4 V or more at switch-on is healthy; if it stays below 12.2 V you'll get a warning. 12 V batteries usually last 3 to 5 years.")
+        if (replaced == null) Note("Log your 12 V battery from the home screen to see its age.")
     }
 }
 
@@ -634,9 +622,9 @@ private fun TrendChart(pts: List<Pair<Long, Double>>, from: Long, to: Long, limi
         if (steps) {
             val p = Path(); pts.forEachIndexed { i, (t, v) -> if (i == 0) p.moveTo(x(t), y(v)) else { p.lineTo(x(t), y(pts[i - 1].second)); p.lineTo(x(t), y(v)) } }
             p.lineTo(size.width, y(pts.last().second))
-            drawPath(p, Ink, style = Stroke(2.dp.toPx()))
+            drawPath(p, Green, style = Stroke(2.5.dp.toPx()))
             if (pts.last().second > limit) drawCircle(Amber, 4.dp.toPx(), Offset(size.width - 4.dp.toPx(), y(pts.last().second)))
-        } else pts.forEach { (t, v) -> drawCircle(if (v < limit) Amber else Ink, 3.dp.toPx(), Offset(x(t), y(v))) }
+        } else pts.forEach { (t, v) -> drawCircle(if (v < limit) Amber else Green, 3.dp.toPx(), Offset(x(t), y(v))) }
     }
 }
 

@@ -2,7 +2,7 @@
 
 An Android app that reads the Kona Electric over a Bluetooth OBD adapter. It logs every trip (GPS route, energy, driving style), every charge (with charge curves and an optional cost log), and battery and car health. On the car's Android Auto screen it shows four tabs of readings: the car, the current trip, range since the last full charge, and tyres and temperatures. A charging list replaces them while the car charges.
 
-The phone's Car tab and the car screen pages are dashboards you can rearrange: every reading is its own widget, placed in a designer with a live preview. Units (km or miles, °C or °F, psi, bar or kPa, and six efficiency units) are set in **Setup → Units**. Trips can be exported as JSON for your own analysis.
+The phone app has no menu bar: the home screen shows the car and a card for each part of it, and every card opens its page. Your own readings on the home screen, and the car screen pages, are dashboards you can rearrange in a designer with a live preview. Units (km or miles, °C or °F, psi, bar or kPa, and six efficiency units) are set in **Setup → Units**. Trips can be exported as JSON for your own analysis.
 
 All data stays on the phone. There is no account, server or analytics.
 
@@ -120,7 +120,7 @@ Android Auto only shows apps that were installed from Google Play. A sideloaded 
 
 ## Range calculation
 
-None of the range figures are read from the car. The Kona's own range estimate isn't readable over OBD, so the app works range out from the battery and your logged trips. Every range the app shows (Car tab, Android Auto) uses the same sum. If this logic changes, update this section. The code is `kwhLeft` and `recentPer100` in `Trips.kt`.
+None of the range figures are read from the car. The Kona's own range estimate isn't readable over OBD, so the app works range out from the battery and your logged trips. Every range the app shows (home screen, Android Auto) uses the same sum. If this logic changes, update this section. The code is `kwhLeft` and `recentPer100` in `Trips.kt`.
 
 **1. Energy left in the battery**
 
@@ -163,7 +163,7 @@ The head unit shows a Driving / Climate / Electronics / Battery care split, but 
 ## Other Kona versions
 Things are set up for the **India 39.2 kWh, 90-cell** Kona Electric:
 - Battery capacity is `CAPACITY_KWH = 39.2` in `app/src/main/java/com/akki/konatrip/Trips.kt`. The 64 kWh pack also has 98 cells, but the app reads 96 cell slots and the cell map shows 90.
-- Money is shown in ₹. Units are chosen in **Setup → Units** (km or miles, °C or °F, psi/bar/kPa, and kWh/100 km, km/kWh, Wh/km, kWh/100 mi, mi/kWh or Wh/mi). Data is always stored metric. The Upkeep tab's service intervals stay in km.
+- Money is shown in ₹. Units are chosen in **Setup → Units** (km or miles, °C or °F, psi/bar/kPa, and kWh/100 km, km/kWh, Wh/km, kWh/100 mi, mi/kWh or Wh/mi). Data is always stored metric. Service intervals stay in km.
 - The OBD byte offsets come from community tables (evDash, JejuSoul) and were checked on one car. If a value looks wrong, use **Setup → Share debug data** (the latest raw replies from the car) to compare against `Obd.kt`.
 - Four requests at the end of `Kona.SLOW` (climate 7B3 220101/220102, motor 7E2 2101/2102) are probes: they are read and saved in the debug data but not decoded yet. They are there to find the climate and electronics power the head unit shows.
 

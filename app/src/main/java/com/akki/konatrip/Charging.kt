@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,7 +65,7 @@ data class ChargeSession(
 
 @Composable
 fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false,
-                   kw: Double = Double.NaN, battC: Int? = null, still: Boolean = false, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
+                   kw: Double = Double.NaN, battC: Int? = null, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
     var editing by remember { mutableStateOf<ChargeSession?>(null) }
     var open by remember { mutableStateOf<ChargeSession?>(null) }
     editing?.let { e -> EditCharge(e, { editing = null }) { onEdit(it); open = it; editing = null } }
@@ -78,12 +79,14 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
     }
     val month = sessions.filter { it.end > System.currentTimeMillis() - 30 * 86_400_000L }
     val now = sessions.firstOrNull().takeIf { charging }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC, still) { open = now } }
+    val list = rememberLazyListState()
+    ScrollsCar(list)
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(if (now != null) 304 else 286), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC) { open = now } }
         item {
-            if (now == null) Header("Charging", if (month.isEmpty()) "Every charge is logged here" else
-                "Last 30 days · ${month.size} ${if (month.size == 1) "charge" else "charges"} · ${month.sumOf { it.kwh }.let { f(it, if (it < 10) 1 else 0) }} kWh" +
-                    month.mapNotNull { it.price }.takeIf { it.isNotEmpty() }?.let { " · ₹${rupees(it.sum())}" }.orEmpty())
+            if (now == null) Lead(sessions.firstOrNull()?.let { "Last charged to ${it.socTo.roundToInt()}%, ${dayLabel(it.end).replaceFirstChar(Char::lowercase)}." } ?: "No charges yet.", if (month.isEmpty()) "Every charge is logged here" else
+                "${month.size} ${if (month.size == 1) "charge" else "charges"} in 30 days, ${month.sumOf { it.kwh }.let { f(it, if (it < 10) 1 else 0) }} kWh" +
+                    month.mapNotNull { it.price }.takeIf { it.isNotEmpty() }?.let { ", ₹${rupees(it.sum())}" }.orEmpty())
             else Text("Before this", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
         }
         // running cost: only charges with a price entered count
@@ -352,7 +355,8 @@ internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, ba
         val pts = listOf(s.start) + rd.map { it.t } + listOf(s.end)
         if (rd.isEmpty()) emptyList() else pts.zipWithNext().filter { (a, b) -> b - a > 180_000 }
     }
-    Screen {
+    CoversStage()
+    Screen(cover = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹ Charging", color = Ink, fontSize = 16.sp) }
             Spacer(Modifier.weight(1f))

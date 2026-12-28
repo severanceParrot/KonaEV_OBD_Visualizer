@@ -16,7 +16,23 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.background
@@ -33,24 +49,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.res.painterResource
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -86,17 +89,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Home in the middle, no menu bar: its cards open the other pages and back returns to it, with the car (see [Stage])
+ * moving in one shot behind them.
+ */
 @Composable
-fun App() {
+fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current)) {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableStateOf(start) }
     var open by remember { mutableStateOf<TripSummary?>(null) }
-    var designing by rememberSaveable { mutableStateOf(false) }
     val live by TripService.live.collectAsState()
     // Live values when connected; anything missing falls back to the last value the car reported
     val saved = remember(live.running, live.recording, live.status) { CarStore.load(ctx) }
     val car = live.car.or(saved)
     val savedAt = remember(live.running, live.recording, live.status) { CarStore.savedAt(ctx) }
+    val stage = remember { Stage(still).also { it.page = start } }
+    val kept = rememberSaveableStateHolder()
+    fun go(to: Page) { if (to != Page.HOME) kept.removeState(to); stage.scroll = 0f; page = to }
+    BackHandler(page != Page.HOME) { go(Page.HOME) }
     BackHandler(open != null) { open = null }
     // Ask again on launch if location was turned off (or "all the time" is missing once a car is chosen)
     val askLocation = rememberLocationAsk()
@@ -105,52 +115,69 @@ fun App() {
         if (!asked) { asked = true
             if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) || (AutoStart.car(ctx) != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION))) askLocation() }
     }
-    Scaffold(
-        containerColor = Bg,
-        bottomBar = {
-            NavigationBar(containerColor = Bg, tonalElevation = 0.dp) {
-                val bolt = painterResource(R.drawable.ic_bolt)
-                listOf("Car" to rememberVectorPainter(Icons.Filled.Home), "Trips" to rememberVectorPainter(Icons.AutoMirrored.Filled.List), "Charging" to bolt,
-                    "Health" to rememberVectorPainter(Icons.Filled.Favorite), "Upkeep" to rememberVectorPainter(Icons.Filled.Build), "Setup" to rememberVectorPainter(Icons.Filled.Settings))
-                    .forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(
-                            selected = tab == i && open == null && !designing, onClick = { tab = i; open = null; designing = false },
-                            icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Ink, indicatorColor = Color.Transparent, unselectedIconColor = Dim.copy(alpha = .6f), unselectedTextColor = Dim.copy(alpha = .6f), selectedTextColor = Ink),
-                        )
+    // the live drive opens by itself when you set off, and closes when the trip ends
+    LaunchedEffect(live.recording) { if (live.recording && page == Page.HOME) go(Page.DRIVE) else if (!live.recording && page == Page.DRIVE) go(Page.HOME) }
+    stage.page = page; stage.plugged = live.charge != null; stage.dc = live.charge?.dc == true; stage.kmh = live.kmh.takeIf { live.recording }
+    if (still) stage.step(0f)
+    else LaunchedEffect(stage) { stage.run() }
+    val inset = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
+
+    CompositionLocalProvider(LocalStage provides stage) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+            StageView(stage, still, inset)
+            AnimatedContent(
+                targetState = open ?: page,
+                transitionSpec = {
+                    // the new page rises once the car is under way; the old one is gone at once
+                    (fadeIn(tween(420, 140)) + slideInVertically(spring(.8f, 220f)) { it / 14 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(200)) { it / 40 })
+                },
+                label = "page",
+            ) { target ->
+                if (target is TripSummary) { CoversStage(); CompositionLocalProvider(LocalTint provides Blue) { TripDetail(target) { open = null } } }
+                else kept.SaveableStateProvider(target) {
+                    CompositionLocalProvider(LocalTint provides (target as Page).tint) {
+                        when (target) {
+                            Page.HOME -> HomeScreen(live, car, savedAt, ::go)
+                            Page.TRIPS -> TripsScreen(live) { open = it }
+                            Page.DRIVE -> DriveScreen(live, car)
+                            Page.CHARGE -> { var edits by remember { mutableIntStateOf(0) }
+                                val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }
+                                ChargingScreen(ChargeLog.withLive(sessions, live.charge), remember { allPer100(TripStore.listCached(ctx)) }, live.charge != null,
+                                    kw = -(live.car.powerKw ?: 0.0), battC = live.car.battMaxC,
+                                    onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
+                            Page.BATTERY -> BatteryScreen(live, car, savedAt)
+                            Page.TYRES -> TyresScreen(car, savedAt)
+                            Page.SERVICE -> ServiceScreen(car)
+                            Page.SETUP -> SetupScreen { go(Page.DESIGNER) }
+                            Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(Page.HOME) }) }
+                        }
                     }
+                }
             }
-        },
-    ) { pad ->
-        AnimatedContent(
-            targetState = open ?: if (designing) "designer" else tab,
-            transitionSpec = { (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 24 }) togetherWith fadeOut(tween(180)) },
-            modifier = Modifier.padding(pad).fillMaxSize().background(Bg),
-            label = "screen",
-        ) { target ->
-            when (target) {
-                is TripSummary -> TripDetail(target) { open = null }
-                "designer" -> DesignerScreen(live, car, savedAt, { designing = false })
-                0 -> HomeScreen(live, car, savedAt, onCustomise = { designing = true }) { tab = it }
-                1 -> TripsScreen(live) { open = it }
-                2 -> { var edits by remember { mutableIntStateOf(0) }
-                       val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }
-                       ChargingScreen(ChargeLog.withLive(sessions, live.charge), remember { allPer100(TripStore.listCached(ctx)) }, live.charge != null,
-                           kw = -(live.car.powerKw ?: 0.0), battC = live.car.battMaxC,
-                           onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
-                3 -> HealthScreen(live, car, savedAt)
-                4 -> MaintenanceScreen(car)
-                else -> SetupScreen { designing = true }
-            }
+            if (page != Page.HOME && page != Page.DESIGNER && open == null && !stage.covered) BackBar(stage, inset) { go(Page.HOME) }
         }
     }
 }
 
+/** Back, and the page's name once its own heading has scrolled away. */
 @Composable
-fun Screen(content: @Composable () -> Unit) = Column(
-    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-) { content() }
+private fun BackBar(stage: Stage, inset: Dp, back: () -> Unit) {
+    val from = if (stage.page.seq == null) 10f else 210f
+    Row(Modifier.fillMaxWidth().drawBehind { val a = ((stage.scroll - from) / 60).coerceIn(0f, 1f); drawRect(Brush.verticalGradient(.6f to Bg.copy(alpha = a), 1f to Color.Transparent)) }
+        .padding(start = 6.dp, top = inset + 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) { Ico(Icons24.BACK, size = 26.dp, label = "Back") }
+        Text(stage.page.title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.graphicsLayer { val a = ((stage.scroll - from) / 60).coerceIn(0f, 1f); alpha = a; translationY = (1 - a) * 10.dp.toPx() })
+    }
+}
+
+/** A scrolling page. [hero] is the space left for the car at the top; [cover] = a page inside a page, with its own way back. */
+@Composable
+fun Screen(hero: Int = 52, cover: Boolean = false, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    if (!cover) ScrollsCar(scroll)
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(if (cover) 8 else hero)), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+}
 
 fun has(ctx: android.content.Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -232,7 +259,7 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         }
     }
     Panel("Dashboards") {
-        Note("Choose what the Car tab and each car screen page show, with a live preview.")
+        Note("Choose the readings on your home screen and on each Android Auto page, with a live preview.")
         OutlinedButton(onClick = design) { Text("Customise dashboards") }
     }
     UnitsPanel()
@@ -274,7 +301,7 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips 0.39 · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
+    Note("Kona Trips 0.40 · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
     Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app. Typeface: Figtree, SIL Open Font License.")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("3D model on Sketchfab", color = Dim) }

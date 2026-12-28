@@ -109,7 +109,8 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (tab == 0) {
                 Box(Modifier.width(188.dp).height(330.dp).clip(RoundedCornerShape(26.dp)).border(BorderStroke(5.dp, Edge), RoundedCornerShape(26.dp)).padding(5.dp).clip(RoundedCornerShape(21.dp))) {
-                    Scaled(412.dp, Modifier.fillMaxSize(), fit = false) { HomeScreen(live, car, savedAt, dash = phone, preview = true) {} }
+                    Scaled(412.dp, Modifier.fillMaxSize(), fit = false) {
+                        Column(Modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) { MyReadings(phone, snap, trips) } }
                 }
                 Text("Live preview · scroll it", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             } else {
@@ -123,7 +124,7 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
         // ---- what's on it, then what you can add ----
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (tab == 0) {
-                SectionTitle("On your Car tab", "Drag ≡ to reorder. Pick left, right or full width. Drag past the end, or tap ✕, to remove.")
+                SectionTitle("On your home screen", "Drag ≡ to reorder. Pick left, right or full width. Drag past the end, or tap ✕, to remove.")
                 val sides = Dash.sides(phone)
                 fun drop(id: String) { if (phone.size > 1) savePhone(phone.filter { Dash.id(it) != id }) }
                 DragList(phone, { Dash.id(it) }, onMove = { a, b -> savePhone(phone.move(a, b)) }, onRemove = { drop(Dash.id(it)) }) { t, state, handle ->
@@ -210,7 +211,7 @@ fun DesignerScreen(live: LiveState, car: CarData, savedAt: Long, back: () -> Uni
 
     if (reset) AlertDialog(
         onDismissRequest = { reset = false },
-        title = { Text(if (tab == 0) "Reset the Car tab?" else "Reset the car screen?") },
+        title = { Text(if (tab == 0) "Reset your readings?" else "Reset the car screen?") },
         text = { Text("Puts back the original layout.") },
         confirmButton = { TextButton(onClick = { if (tab == 0) savePhone(Dash.PHONE_DEFAULT) else { savePages(Dash.CAR_DEFAULT); sel = 0 }; reset = false }) { Text("Reset", color = Ink) } },
         dismissButton = { TextButton(onClick = { reset = false }) { Text("Cancel", color = Dim) } },
