@@ -56,7 +56,7 @@ class ScreensTest {
         TripWriter(ctx, id).apply { samples.take(900).forEach { add(it.copy(t = id + it.t)) }; finish() }
         CarStore.save(ctx, car)
         maintenanceData()
-        page("home", Page.HOME) { HomeScreen(LiveState(), car.copy(tyres = listOf(28.0 to 34, 36.2 to 35, 34.8 to 33, 35.0 to 33)), System.currentTimeMillis() - 7_200_000) {} }
+        page("home", Page.HOME) { HomeScreen(LiveState(), car.copy(tyres = listOf(28.0 to 34, 36.2 to 35, 34.8 to 33, 35.0 to 33)), System.currentTimeMillis() - 7_200_000, go = {}) }
     }
 
     /** First start: nothing chosen, nothing read. */
@@ -72,10 +72,10 @@ class ScreensTest {
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
     fun drive() { val ctx = withTrip()
-        page("drive", Page.DRIVE, kmh = 54.0) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car) } }
+        page("drive", Page.DRIVE, kmh = 54.0) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car, (0..290).map { k -> System.currentTimeMillis() - (290 - k) * 1000L to LiveState(car = car.copy(current = 60 * sin(k / 20.0)), kmh = 54.0) }) } }
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h2700dp-xxhdpi")
-    fun battery() { maintenanceData(); page("battery", Page.BATTERY) { BatteryScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
+    fun battery() { maintenanceData(); page("battery", Page.HEALTH) { HealthScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
 
     /** The camera's moves end where they should, turn back half way, and come to rest. */
     @Test fun stageMoves() {
@@ -83,7 +83,7 @@ class ScreensTest {
         fun run(max: Int = 600): Int { var n = 0; while (n < max && s.step(1 / 60f)) n++; return n }
         run(); assertEquals("turn00", s.frame)
         s.page = Page.TYRES; run(20); s.page = Page.HOME; run(); assertEquals("turn00", s.frame)
-        s.page = Page.SERVICE; assert(run() < 180); assertEquals("service30", s.frame); assertEquals(Page.SERVICE.top, s.y)
+        s.page = Page.CARE; assert(run() < 180); assertEquals("service30", s.frame); assertEquals(Page.CARE.top, s.y)
         s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")) // not plugged in: the battery, no cable
         s.plugged = true; run(240); assert(s.frame.startsWith("cl"))
         s.page = Page.HOME; run(); assertEquals("plug00", s.frame)
@@ -109,8 +109,9 @@ class ScreensTest {
         samples.forEach { w.add(it.copy(t = 1_764_000_000_000 + it.t)) }
         w.finish()
         shot("trip_detail_full") { TripDetail(TripStore.list(ctx).first()) {} }
-        shot("trip_graphs") { TripDetail(TripStore.list(ctx).first(), startTab = 1) {} }
-        shot("trip_data") { TripDetail(TripStore.list(ctx).first(), startTab = 2) {} }
+        shot("trip_analysis_first") { TripDetail(TripStore.list(ctx).first(), startTab = 1) {} }
+        shot("trip_data") { TripDetail(TripStore.list(ctx).first(), startTab = 3) {} }
+        shot("trip_graphs") { TripDetail(TripStore.list(ctx).first(), startTab = 2) {} }
     }
 
     @Test fun setup() = page("setup", Page.SETUP) { SetupScreen() }
@@ -153,7 +154,7 @@ class ScreensTest {
             val id = now - (88 - k * 3.7).toLong() * d
             val w = TripWriter(ctx, id)
             samples.take(500).forEachIndexed { i, it -> w.add(it.copy(t = id + it.t, auxV = if (i == 0) 12.45 + 0.1 * sin(k * 1.3) else 14.1,
-                cellMin = 3.78 - (if (k > 20) 0.06 else if (k % 5 == 0) 0.0 else 0.02), cellMax = 3.78, kmh = it.kmh * (0.4 + (k % 4) * 0.45))) }
+                cellMin = 3.78 - (if (k > 20) 0.06 else if (k % 5 == 0) 0.0 else 0.02), cellMax = 3.78, kmh = it.kmh * (0.4 + (k % 4) * 0.45), outC = 22.0 + (k * 7 % 15), kw = it.kw * (.85 + (k * 7 % 15) * .03), tp = it.tp.map { p -> p - k * .12 })) }
             w.finish()
         }
         Logbook.save(ctx, LogEntry(1, "tyres", now - 640 * d, 12_100, 31_600.0, title = "4 new tyres", note = "Michelin Primacy 4", everyKm = 10_000))
@@ -176,15 +177,22 @@ class ScreensTest {
     fun tyres() { maintenanceData(); page("tyres", Page.TYRES) { TyresScreen(car, now - 7_200_000) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1500dp-xxhdpi")
-    fun service() { maintenanceData(); page("service", Page.SERVICE) { ServiceScreen(car) } }
+    fun service() { maintenanceData(); page("service", Page.CARE) { CareScreen(car) }; shot("editor") { CareScreen(car, startEdit = newEntry("service", 61234, emptyList())) }; shot("editor_tyre") { CareScreen(car, startEdit = newEntry("tyres", 61234, emptyList())) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h1300dp-xxhdpi")
-    fun serviceVisit() { maintenanceData(); shot("service_visit") { ServiceScreen(car, startOpen = 7) } }
+    fun serviceVisit() { maintenanceData(); shot("service_visit") { CareScreen(car, startOpen = 7) } }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h2400dp-xxhdpi")
-    fun tripsSpeed() { maintenanceData(); shot("trips_month") { TripsScreen(LiveState(), startView = 2) {} }; shot("trips_year") { TripsScreen(LiveState(), startView = 3) {} } }
+    fun tripsSpeed() { maintenanceData().let { TripStats.all(it, TripStore.list(it)) }; shot("trips_month") { TripsScreen(LiveState(), startView = 1, startKind = 2) {} }; shot("trips_analysis") { RangeAnalysis(TripStore.list(ApplicationProvider.getApplicationContext()), 96.4) {} } }
 
-    @Test fun app() { maintenanceData(); shot("app") { App(still = true) } }
+    /** With other trips to compare against. */
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h5200dp-xxhdpi")
+    fun tripAnalysis() { val ctx = maintenanceData(); val id = System.currentTimeMillis() - 3_600_000
+        TripWriter(ctx, id).apply { samples.forEachIndexed { i, x -> add(x.copy(t = id + x.t, kmh = if (i % 300 < 40) 0.0 else x.kmh, kw = if (i % 300 < 40) 1.6 else x.kw + 3, tp = x.tp.map { it - 2 })) }; finish() }
+        shot("trip_analysis") { TripDetail(TripStore.list(ctx).first { it.id == id }, startTab = 1) {} } }
+
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-xxhdpi")
+    fun app() { maintenanceData(); TABS.forEach { shot("app_${it.name.lowercase()}") { App(it, still = true) } }; shot("app_settings") { App(Page.SETUP, still = true) }; shot("app_tyres") { App(Page.TYRES, still = true) } }
 
     private fun withTrip(): android.content.Context {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()

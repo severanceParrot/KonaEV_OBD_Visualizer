@@ -56,20 +56,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * The app's screens. Home leads to all the others and back leads home. Each has its own studio light ([tint], [glow])
+ * The app's screens: four [TABS], and the pages opened from them. Each has its own studio light ([tint], [glow])
  * and place for the car: [top] is where its picture starts, [seq] the camera move from home, null = the car leaves.
  */
 enum class Page(val title: String, val tint: Color, val glow: Float, val top: Float = 38f, val seq: String? = null) {
-    HOME("Kona", Color(0xFF9FB6D4), .20f),
-    TRIPS("Trip log", Blue, .28f),
-    DRIVE("Live drive", Blue, .30f, 122f, "drive"),
+    HOME("Live", Color(0xFF9FB6D4), .20f),
+    TRIPS("Trips", Blue, .28f),
+    HEALTH("Health", Green, .28f, 8f, "battery"),
+    CARE("Maintenance", Amber, .27f, 8f, "service"),
+    /** What Live shows while you drive. */
+    DRIVE("Live", Blue, .30f, 122f, "drive"),
     CHARGE("Charging", Green, .34f, -18f, "charge"),
-    BATTERY("Battery", Green, .28f, -10f, "battery"),
     TYRES("Tyres", Amber, .27f, 10f, "tyres"),
-    SERVICE("Service", Amber, .27f, -14f, "service"),
-    SETUP("Setup", Color(0xFF9FB6D4), .14f),
+    SETUP("Settings", Color(0xFF9FB6D4), .14f),
     DESIGNER("Dashboards", Color(0xFF9FB6D4), .10f),
 }
+val TABS = listOf(Page.HOME, Page.TRIPS, Page.HEALTH, Page.CARE)
 
 /** The light a page is shown in; panels pick up a little of it. */
 val LocalTint = compositionLocalOf { Page.HOME.tint }

@@ -79,7 +79,7 @@ private fun instPer100(s: List<Sample>, i: Int): Double {
 }
 
 /** Per-sample distance (km) and energy (kWh) from the start, used as the x axis and for running averages. */
-private class TripSeries(val s: List<Sample>) {
+internal class TripSeries(val s: List<Sample>) {
     val km: DoubleArray
     val kwh: DoubleArray
     init {
@@ -114,11 +114,31 @@ private class TripSeries(val s: List<Sample>) {
     /** kWh/100km for each ~1 km stretch. */
     fun efficiencyBars(): List<Double> {
         if (!byKm) return emptyList()
-        val n = totalKm.roundToInt().coerceIn(6, 40)
+        val n = totalKm.roundToInt().coerceIn(6, 40); val end = x.last()
         return List(n) { b ->
-            val a = idx(totalKm * b / n); val z = idx(totalKm * (b + 1) / n)
+            val a = idx(end * b / n); val z = idx(end * (b + 1) / n)
             val dk = km[z] - km[a]
             if (dk > 0.05) (kwh[z] - kwh[a]) / dk * 100 else Double.NaN
+        }
+    }
+
+    /**
+     * The same stretches cut by use, kWh/100km in the order of [USES], or null for a stretch without distance. All
+     * estimates but their sum: what the others don't explain is speeding up, or below 0 slowing down.
+     */
+    fun stretches(auxKw: Double?): List<DoubleArray?> {
+        if (!byKm) return emptyList()
+        val n = totalKm.roundToInt().coerceIn(6, 40); val end = x.last()
+        fun height(i: Int) = s.subList(max(0, i - 8), min(s.size, i + 9)).map { it.alt }.filter { !it.isNaN() }.average() // GPS height is noisy
+        return List(n) { b ->
+            val a = idx(end * b / n); val z = idx(end * (b + 1) / n); val dk = km[z] - km[a]
+            if (dk <= 0.05) return@List null
+            var air = 0.0
+            for (i in a + 1..z) { val h = (s[i].t - s[i - 1].t) / 3_600_000.0; val v = s[i].kmh; if (h in 0.0..0.003 && !v.isNaN()) air += Insights.AERO * v * v * v * h / 100 }
+            val roll = Insights.ROLL * dk / 100; val aux = (auxKw ?: 0.0) * (s[z].t - s[a].t) / 3_600_000.0
+            val hill = hillKwh(height(z) - height(a)).takeIf { !it.isNaN() } ?: 0.0
+            val rest = kwh[z] - kwh[a] - air - roll - aux - hill
+            doubleArrayOf(roll, air, aux, hill, rest).also { p -> for (i in p.indices) p[i] = p[i] / dk * 100 }
         }
     }
 
@@ -164,23 +184,23 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
 
     Screen(cover = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹ Trip log", color = Ink, fontSize = 16.sp) }
+            TextButton(onClick = back) { Text("‹ Trips", color = Ink, fontSize = 16.sp) }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { export = true }) { Text("Export", color = Ink) }
             TextButton(onClick = { confirm = true }) { Text("Delete", color = Red) }
         }
         Header(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
             "${dayLabel(t.start)}, ${hm(t.start)} to ${hm(t.end)}")
-        Segments(listOf("Summary", "Graphs", "All data"), tab) { tab = it }
+        Segments(listOf("Overview", "Analysis", "Graphs", "Data"), tab) { tab = it }
         val scrub: (Float) -> Unit = { fx -> playing = false; pos = ts.posAt(fx) }
-        if (tab == 1) { Graphs(s, ts, t, cur, c, scrub); return@Screen }
-        if (tab == 2) { AllData(s, t); return@Screen }
+        if (s.size < 2) { Panel { Note("The readings of this trip are missing.") }; return@Screen }
+        when (tab) { 1 -> { TripAnalysis(s, ts, t, c, scrub); return@Screen }; 2 -> { Graphs(s, ts, t, cur, c, scrub); return@Screen }; 3 -> { AllData(s, t); return@Screen } }
 
         // ---- Hero: the one number that matters, with context ----
         Panel {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Units.ef(t.per100), color = Ink, fontSize = 52.sp, fontWeight = FontWeight.Light)
-                Text(" ${Units.eU}", color = Dim, fontSize = 15.sp, modifier = Modifier.padding(bottom = 10.dp))
+                Text(" ${Units.eU}", color = Dim, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
             }
             vsUsual(t.per100, usual)?.let { (txt, _) -> Note(txt) }
             Row {
@@ -196,7 +216,43 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
             }
         }
 
-        UsesPanel(remember(s, t) { energyUses(s, t) }, t)
+        // ---- Map + replay ----
+        TripMap(s, gpsAt, Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(24.dp)))
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(CircleShape).background(Ink).clickable { playing = !playing }, contentAlignment = Alignment.Center) {
+                    Text(if (playing) "❚❚" else "▶", color = Bg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                    Text(cur?.let { SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it.t)) } ?: "–", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Note(if (cur == null) "" else "Replay the trip · ${durFmt((cur.t - s.first().t) / 60000.0)} in")
+                }
+            }
+            Slider(value = pos, onValueChange = { playing = false; pos = it },
+                colors = SliderDefaults.colors(thumbColor = Ink, activeTrackColor = Ink, inactiveTrackColor = Edge))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Note("Replay speed  ")
+                listOf(10, 30, 60, 120).forEach { x -> Chip("${x}×", if (x == speedX) Ink else Dim, Modifier.clickable { speedX = x }) }
+            }
+            if (cur != null) {
+                val km = ts.km[i]; val kwh = ts.kwh[i]
+                val avg = if (km >= 1) kwh / km * 100 else Double.NaN
+                val kmh = s.subList(max(0, i - 5), min(s.size, i + 6)).vals { it.kmh }.average()
+                Row {
+                    Stat("Speed", f(Units.spd(kmh), 0), Units.sU, Modifier.weight(1f))
+                    Stat("Battery", f(cur.soc, 0), "%", Modifier.weight(1f))
+                    Stat("Energy so far", f(kwh, 2), "kWh", Modifier.weight(1f))
+                }
+            }
+        }
+
+        Panel("Conditions") {
+            val v = remember(s) { listOf<(Sample) -> Double>({ it.outC }, { it.inC }, { it.battC }, { it.psi }).map { g -> s.vals(g).let { if (it.isEmpty()) null else Triple(it.first(), it.average(), it.last()) } } }
+            fun span(i: Int, show: (Double) -> String) = v[i]?.let { (a, _, b) -> if (show(a) == show(b)) show(a) else "${show(a)} to ${show(b)}" } ?: "–"
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Stat("Outside", span(0) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[0]?.second)); Stat("Inside", span(1) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[1]?.second)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Stat("Battery", span(2) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[2]?.second)); Stat("Tyres", span(3) { Units.pf(it) }, Units.pU, Modifier.weight(1f)) }
+            Text("See what they did to your range", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { tab = 1 }.padding(vertical = 4.dp))
+        }
 
         // ---- Driving style ----
         Panel("Driving style") {
@@ -212,38 +268,8 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
             if (notes.isNotEmpty()) Text("What affected this trip", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
             notes.forEach { (dot, text) ->
                 Row(verticalAlignment = Alignment.Top) {
-                    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(dot))
-                    Text(text, color = Ink, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(start = 10.dp))
-                }
-            }
-        }
-
-        // ---- Map + replay ----
-        TripMap(s, gpsAt, Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(20.dp)))
-        Panel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(CircleShape).background(Ink).clickable { playing = !playing }, contentAlignment = Alignment.Center) {
-                    Text(if (playing) "❚❚" else "▶", color = Bg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                }
-                Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                    Text(cur?.let { SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it.t)) } ?: "–", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Note(if (cur == null) "" else "Replay the trip · ${durFmt((cur.t - s.first().t) / 60000.0)} in")
-                }
-            }
-            Slider(value = pos, onValueChange = { playing = false; pos = it },
-                colors = SliderDefaults.colors(thumbColor = Ink, activeTrackColor = Ink, inactiveTrackColor = Edge))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Note("Replay speed  ")
-                listOf(10, 30, 60, 120).forEach { x -> Chip("${x}×", if (x == speedX) Ink else Dim, Modifier.clickable { speedX = x }) }
-            }
-            if (cur != null) {
-                val km = ts.km[i]; val kwh = ts.kwh[i]
-                val avg = if (km >= 1) kwh / km * 100 else Double.NaN
-                val kmh = s.subList(max(0, i - 5), min(s.size, i + 6)).vals { it.kmh }.average()
-                Row {
-                    Stat("Speed", f(Units.spd(kmh), 0), Units.sU, Modifier.weight(1f))
-                    Stat("Battery", f(cur.soc, 0), "%", Modifier.weight(1f))
-                    Stat("Energy so far", f(kwh, 2), "kWh", Modifier.weight(1f))
+                    Box(Modifier.padding(top = 8.dp).size(8.dp).clip(CircleShape).background(dot))
+                    Text(text, color = Ink, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
@@ -355,30 +381,6 @@ fun TripMap(s: List<Sample>, at: Sample?, modifier: Modifier) {
     })
 }
 
-/** What the energy went on, as bars, with the range each one cost. */
-@Composable
-private fun UsesPanel(uses: List<EnergyUse>?, t: TripSummary) {
-    uses ?: return
-    Panel("What used your range") {
-        val top = uses.maxOf { it.kwh }.coerceAtLeast(1e-6)
-        uses.sortedByDescending { it.kwh }.forEach { u ->
-            val gave = u.kwh < 0
-            Column {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(if (gave) "Hills gave back" else u.name, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text(Units.df(kotlin.math.abs(u.kwh) / t.per100 * 100), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("  ${f(kotlin.math.abs(u.kwh), 2)} kWh", color = Dim, fontSize = 13.sp)
-                }
-                Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(8.dp).clip(CircleShape).background(Edge)) {
-                    Box(Modifier.fillMaxWidth((kotlin.math.abs(u.kwh) / top).toFloat().coerceIn(.01f, 1f)).height(8.dp).clip(CircleShape).background(
-                        when { gave -> Green; u.name.startsWith("Climate") -> Amber; else -> Blue }))
-                }
-            }
-        }
-        Note("The total is measured. The split is an estimate from your speed, the hills and what the car drew while standing still.")
-    }
-}
-
 /** Every reading over the trip, one graph each on the same axis. Touch any graph and all of them show that moment. */
 @Composable
 private fun Graphs(s: List<Sample>, ts: TripSeries, t: TripSummary, cur: Sample?, c: Float?, scrub: (Float) -> Unit) {
@@ -388,18 +390,24 @@ private fun Graphs(s: List<Sample>, ts: TripSeries, t: TripSummary, cur: Sample?
         Panel(title) { TripChart(series.toList(), unit, ts.xMax, ts.xUnit, c, scrub, digits = digits, band = band, yFloor = floor, height = 140.dp); note?.let { Note(it) } }
     }
     val temp = { v: Double -> Units.t(v) }
-    val wheels = listOf("FL" to Blue, "FR" to Green, "RL" to Amber, "RR" to Soft) // short, so four values fit beside the unit
+    val wheels = listOf("FL" to Blue, "FR" to Green, "RL" to Amber, "RR" to Violet) // short, so four values fit beside the unit
     Note(if (c == null || cur == null) "Touch any graph to see that moment on all of them." else "At ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(cur.t))}. Drag along any graph to move.")
+    Section("Driving")
     graph("Speed", Units.sU, Series(line { Units.spd(it.kmh) }, Blue), floor = 0.0)
     graph("Power", "kW", Series(line { it.kw }, Blue), digits = 1, note = "Below zero, braking is charging the battery.")
-    graph("Battery level", "%", Series(line { it.soc }, Green), digits = 1)
+    graph("Height above sea level", "m", Series(line { it.alt }, Soft), note = "${t.climbM.roundToInt()} m up and ${t.descentM.roundToInt()} m down, from the phone's GPS.")
+    Section("Temperatures")
     graph("Outside and cabin temperature", Units.tU, Series(line { temp(it.outC) }, Amber, "Outside"), Series(line { temp(it.inC) }, Blue, "Cabin"), digits = 1)
     graph("Battery temperature", Units.tU, Series(line { temp((it.battC + it.battMinC) / 2) }, Green, "Battery"), Series(line { temp(it.inletC) }, Dim, "Coolant", dashed = true),
         band = line { temp(it.battMinC) } to line { temp(it.battC) }, digits = 1, note = "The band runs from the coolest to the warmest module.")
-    graph("Height above sea level", "m", Series(line { it.alt }, Soft), note = "${t.climbM.roundToInt()} m up and ${t.descentM.roundToInt()} m down, from the phone's GPS.")
+    Section("Battery")
+    graph("Battery level", "%", Series(line { it.soc }, Green, "On the dash"), Series(line { it.socBms }, Soft, "Real", dashed = true), digits = 1)
+    graph("Lowest and highest cell", "V", Series(line { it.cellMax }, Green, "Highest"), Series(line { it.cellMin }, Amber, "Lowest"), digits = 2)
     graph("Gap between cells", "mV", Series(line { (it.cellMax - it.cellMin) * 1000 }, Green), floor = 0.0, note = "Widens under hard acceleration and closes again when you ease off.")
     graph("Pack voltage", "V", Series(line { it.volt }, Green))
     graph("Pack current", "A", Series(line { it.amp }, Green))
+    graph("Allowed power", "kW", Series(line { it.maxPowerKw }, Blue, "Out"), Series(line { it.maxRegenKw }, Green, "Back in"), note = "The most the battery lets the car draw and take back. Falls when it is cold, hot, nearly full or nearly empty.")
+    Section("Tyres and 12 V")
     graph("Tyre pressure", Units.pU, *wheels.mapIndexed { i, (w, col) -> Series(line { Units.p(it.tp[i]) }, col, w) }.toTypedArray(), digits = 1)
     graph("Tyre temperature", Units.tU, *wheels.mapIndexed { i, (w, col) -> Series(line { temp(it.tt[i]) }, col, w) }.toTypedArray(),
         note = "FL is front left, RR rear right. Tyres gain about 1 psi for every 5 to 6 °C.")

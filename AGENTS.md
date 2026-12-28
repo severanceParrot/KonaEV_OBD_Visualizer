@@ -7,7 +7,7 @@ The human-facing guide is [README.md](README.md). This file is the same process,
 ## Ground rules
 - **Never commit secrets.** `*.jks`, `keystore.properties` and `local.properties` are git-ignored. Keep it that way. Never print key passwords in chat or logs.
 - **Don't change app behaviour** unless the owner asks. Don't bring back removed experiments (a live 3D engine crashed on phones; the car is pre-rendered frames in `assets/car`). Version, package name and capacity are the only expected edits.
-- **Protect their data.** Before any uninstall, or a switch between the sideloaded and Play builds, have the owner use **Setup → Back up trips** in the app. Uninstalling deletes every trip.
+- **Protect their data.** Before any uninstall, or a switch between the sideloaded and Play builds, have the owner use **Settings → Back up trips** in the app. Uninstalling deletes every trip.
 - Builds need JDK 17+ and Android SDK platform 36. If Android Studio is installed, use its bundled JDK (`JAVA_HOME` = Android Studio's `jbr`) and its SDK (`ANDROID_HOME`, usually `~/Library/Android/sdk` on macOS, `%LOCALAPPDATA%\Android\Sdk` on Windows, `~/Android/Sdk` on Linux). The first build downloads Gradle 8.10.2 and dependencies, which takes a few minutes.
 
 ## Step 0: Learn about the owner's setup
@@ -21,7 +21,7 @@ The human-facing guide is [README.md](README.md). This file is the same process,
 The app is set up for the **India 39.2 kWh** Kona Electric (90 cells, ₹, km, psi, °C).
 - **64 kWh pack:** set `CAPACITY_KWH = 64.0` in `app/src/main/java/com/akki/konatrip/Trips.kt`. The 64 kWh pack has **98** cells: `CarData.cells` in `Obd.kt` holds 96, and the cell map in `Health.kt`/`Home.kt` assumes 90. Tell the owner the cell view may be incomplete until that is extended, using the 220105 reply for the last cells (check it against their debug data first).
 - **Currency:** ₹ is hardcoded in `Charging.kt`, `TripDetail.kt` and `MainActivity.kt` (Setup), and `rupees()` uses Indian digit grouping. Change it only if they ask.
-- OBD decoding is in `Obd.kt` (`Kona.apply`). The last four `Kona.SLOW` requests are undecoded probes, logged raw only; leave them unless the owner asks. The byte offsets are community guesses verified on one car. If a reading looks wrong, ask the owner for **Setup → Share debug data** and compare the raw bytes.
+- OBD decoding is in `Obd.kt` (`Kona.apply`). The last four `Kona.SLOW` requests are undecoded probes, logged raw only; leave them unless the owner asks. The byte offsets are community guesses verified on one car. If a reading looks wrong, ask the owner for **Settings → Share debug data** and compare the raw bytes.
 
 ## Step 2: Build and install the phone app (sideload)
 1. The phone needs Developer options and USB debugging on (tap Build number 7 times). Connect it and accept the debugging prompt. Check with `adb devices`.
@@ -35,10 +35,10 @@ The app is set up for the **India 39.2 kWh** Kona Electric (90 cells, ₹, km, p
 ## Step 3: First run (the owner does this on the phone)
 Walk them through it:
 1. Pair the OBD adapter in Android **Bluetooth settings** (PIN `1234` or `0000`), with the car in READY.
-2. **Setup → OBD dongle →** allow Bluetooth and pick the adapter (**Show all paired devices** if it isn't listed).
-3. **Setup → Electricity price**: their home rate per kWh. The default 8 is a placeholder.
-4. **Car tab →** tap the Bluetooth chip at the top right, and allow location and notifications. If they denied location before, they must allow it in Android **Settings → Apps → Kona Trips → Permissions**, because the app won't ask again.
-5. Optional: **Setup → Start automatically → Choose your car** (the car's own Bluetooth), then set location to **Allow all the time**.
+2. **Settings → OBD dongle →** allow Bluetooth and pick the adapter (**Show all paired devices** if it isn't listed).
+3. **Settings → Electricity price**: their home rate per kWh. The default 8 is a placeholder.
+4. **Live tab →** tap the plug button at the top right, and allow location and notifications. If they denied location before, they must allow it in Android **Settings → Apps → Kona Trips → Permissions**, because the app won't ask again.
+5. Optional: **Settings → Start automatically → Choose your car** (the car's own Bluetooth), then set location to **Allow all the time**.
 
 ## Step 4: Android Auto (needs Google Play)
 Android Auto hides sideloaded apps of this kind, even with its "Unknown sources" developer setting. The app must come from Google Play. Use a private **internal testing** release in the owner's own Play Console account. It needs no review and only invited testers see it.

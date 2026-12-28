@@ -46,6 +46,26 @@ class RangeTest {
         }
     }
 
+    @Test fun thirdsCompareOnlyClearlyDifferentConditions() {
+        val hot = (0..8).map { Dot(20.0 + it, 12.0 + it / 3, 10.0) }
+        val g = thirds(hot, 3.0)!!
+        assertEquals(21.0, g[0].first, 1e-9); assertEquals(12.0, g[0].second, 1e-9); assertEquals(14.0, g[2].second, 1e-9)
+        assertEquals(null, thirds(hot, 10.0)); assertEquals(null, thirds(hot.take(5), 1.0))
+    }
+
+    @Test fun softerTyresCostMore() {
+        assertEquals(0.0, pressureKwh(1.0, 35.0, 35.0), 1e-9)
+        assert(pressureKwh(1.0, 31.0, 35.0) in 0.01..0.1 && pressureKwh(1.0, 38.0, 35.0) < 0)
+        assert(pressureKwh(1.0, Double.NaN, 35.0).isNaN())
+    }
+
+    @Test fun tripStatsSurviveTheirFile() {
+        val s = (0..1200).map { Sample(it * 1000L, 12.9 + it * 0.0001, 77.6, 900.0, kmh = if (it % 300 < 60) 0.0 else 50.0, kw = if (it % 300 < 60) 0.8 else 8.0, inC = 25.0) }
+        val a = TripStats.of(1, s); val b = TripStats.parse(a.line())!!
+        assertEquals(25.0, b["inC"], 1e-9); assert(b["psi"].isNaN()); assertEquals(a[CLIMATE], b[CLIMATE], 1e-9); assert(b[CLIMATE] > 0)
+        assertEquals(null, TripStats.parse("v1,1,2,3"))
+    }
+
     @Test fun periodsCoverTheirDaysOnce() {
         val now = 1_798_446_897_000 // 28 Dec 2026
         listOf(1 to 7, 2 to 5, 3 to 12).forEach { (kind, n) ->

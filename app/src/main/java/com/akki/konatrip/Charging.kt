@@ -81,7 +81,7 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
     val now = sessions.firstOrNull().takeIf { charging }
     val list = rememberLazyListState()
     ScrollsCar(list)
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(if (now != null) 304 else 286), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(if (now != null) 304 else 286), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC) { open = now } }
         item {
             if (now == null) Lead(sessions.firstOrNull()?.let { "Last charged to ${it.socTo.roundToInt()}%, ${dayLabel(it.end).replaceFirstChar(Char::lowercase)}." } ?: "No charges yet.", if (month.isEmpty()) "Every charge is logged here" else
@@ -118,7 +118,7 @@ private fun LastCharge(s: ChargeSession, per100: Double) = Panel {
         Text("+${(s.socTo - s.socFrom).roundToInt()}", color = s.tint, fontSize = 56.sp, fontWeight = FontWeight.Light)
         Text("%", color = Dim, fontSize = 22.sp, modifier = Modifier.padding(bottom = 12.dp))
         Spacer(Modifier.weight(1f))
-        Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}%", color = Ink, fontSize = 18.sp, modifier = Modifier.padding(bottom = 14.dp))
+        Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}%", color = Ink, fontSize = 18.sp, modifier = Modifier.padding(bottom = 16.dp))
     }
     SocBar(s.socFrom, s.socTo, s.tint)
     Row(Modifier.padding(top = 8.dp)) {
@@ -144,17 +144,17 @@ private fun SocBar(from: Double, to: Double, tint: Color = Ink) = Canvas(Modifie
 
 @Composable
 private fun ChargeRow(s: ChargeSession, per100: Double) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardC).padding(16.dp),
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardC).padding(16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     PlugGlyph(s.dc, s.tint, Modifier.size(28.dp))
-    Spacer(Modifier.width(14.dp))
+    Spacer(Modifier.width(16.dp))
     Column(Modifier.weight(1f)) {
         Text("${shortDay(s.end)} · ${kindLabel(s)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}% · ${f(s.kwh, 1)} kWh" + if (s.live) "" else " · estimated", color = Dim, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp)); SocBar(s.socFrom, s.socTo, s.tint)
+        Spacer(Modifier.height(8.dp)); SocBar(s.socFrom, s.socTo, s.tint)
     }
-    Spacer(Modifier.width(14.dp))
+    Spacer(Modifier.width(16.dp))
     Text(s.price?.let { "₹${it.roundToInt()}" } ?: s.rangeKm(per100).takeIf { !it.isNaN() }?.let { "+${Units.d(it).roundToInt()} ${Units.dU}" } ?: "", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Light)
 }
 
@@ -414,11 +414,11 @@ fun rupees(v: Double): String = java.text.NumberFormat.getIntegerInstance(java.u
 
 @Composable
 private fun Tile(label: String, value: String, unit: String, modifier: Modifier, color: Color = Ink) = Column(
-    modifier.clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 14.dp),
+    modifier.clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 16.dp),
 ) {
     Text(label, color = Dim, fontSize = 13.sp)
     Row(verticalAlignment = Alignment.Bottom) {
         Text(value, color = color, fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1)
-        if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))
+        if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
     }
 }

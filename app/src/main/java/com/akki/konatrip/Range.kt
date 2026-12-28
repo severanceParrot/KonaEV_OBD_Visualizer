@@ -50,6 +50,14 @@ fun causeOf(t: TripSummary, others: List<TripSummary>, worse: Boolean): String? 
     ).map { (n, v) -> n to if (worse) v else -v }.maxByOrNull { it.second }?.takeIf { it.second > 0.1 }?.first
 }
 
+const val AIR = "Pushing through the air"
+const val ROLLING = "Tyres rolling"
+const val SPEEDING = "Speeding up and slowing down"
+const val CLIMATE = "Climate and electronics"
+const val HILLS = "Hills"
+/** What a trip's energy is split into, in the order charts stack it. */
+val USES = listOf(ROLLING, AIR, CLIMATE, HILLS, SPEEDING)
+
 /** Where a trip's energy went: [kwh] for one use. Hills can be below 0 when the drive ended lower than it began. */
 data class EnergyUse(val name: String, val kwh: Double)
 
@@ -70,13 +78,37 @@ fun energyUses(s: List<Sample>, t: TripSummary): List<EnergyUse>? {
     air *= t.km / moved // GPS gaps
     val aux = energySplit(s, t.kwh)?.second
     val roll = Insights.ROLL * t.km / 100
-    val lift = 1_800 * 9.81 * (t.climbM - t.descentM) / 3.6e6 // car with two people, kWh
-    val hills = if (lift > 0) lift / 0.9 else lift * 0.7
+    val hills = hillKwh(t.climbM - t.descentM)
     val rest = t.kwh - air - roll - hills - (aux ?: 0.0)
     val k = if (rest < 0) ((air + roll + rest) / (air + roll)).coerceAtLeast(0.0) else 1.0 // the estimates can't add up to more than was used
     return listOfNotNull(
-        EnergyUse("Pushing through the air", air * k), EnergyUse("Rolling on the road", roll * k),
-        EnergyUse(if (aux == null) "Speeding up, slowing down, climate" else "Speeding up and slowing down", rest.coerceAtLeast(0.0)),
-        aux?.let { EnergyUse("Climate and electronics", it) }, EnergyUse("Hills", hills),
+        EnergyUse(AIR, air * k), EnergyUse(ROLLING, roll * k),
+        EnergyUse(if (aux == null) "$SPEEDING, climate" else SPEEDING, rest.coerceAtLeast(0.0)),
+        aux?.let { EnergyUse(CLIMATE, it) }, EnergyUse(HILLS, hills),
     )
+}
+
+/** Battery energy to raise the car (1,800 kg with two people) by [m] metres; below 0, what regen returns coming down. Estimate. */
+fun hillKwh(m: Double) = (1_800 * 9.81 * m / 3.6e6).let { if (it > 0) it / 0.9 else it * 0.7 }
+
+/**
+ * The part of the tyres' rolling energy that comes from running at [psi] instead of [usual]; above 0 = costs more.
+ * GUESS: rolling resistance goes with pressure to the power −0.4, the usual figure for car tyres; not measured on this car.
+ */
+fun pressureKwh(rollKwh: Double, psi: Double, usual: Double) = if (psi > 5 && usual > 5) rollKwh * (1 - Math.pow(psi / usual, 0.4)) else Double.NaN
+
+/** A trip as a point: [x] = the condition looked at, [per100] = kWh/100 km, weighted by [km]. */
+data class Dot(val x: Double, val per100: Double, val km: Double)
+
+/**
+ * Your drives sorted by a condition and cut into three groups of the same size: (average condition, kWh/100 km) of each.
+ * Only measured averages, no curve fitting. Null under six drives, or when the condition hardly changed.
+ */
+fun thirds(dots: List<Dot>, minSpread: Double): List<Pair<Double, Double>>? {
+    val d = dots.filter { !it.x.isNaN() && !it.per100.isNaN() && it.km > 0 }.sortedBy { it.x }
+    if (d.size < 6) return null
+    val n = d.size
+    val g = (0..2).map { d.subList(n * it / 3, n * (it + 1) / 3) }
+        .map { p -> p.sumOf { it.x * it.km } / p.sumOf { it.km } to p.sumOf { it.per100 * it.km } / p.sumOf { it.km } }
+    return g.takeIf { it[2].first - it[0].first >= minSpread }
 }

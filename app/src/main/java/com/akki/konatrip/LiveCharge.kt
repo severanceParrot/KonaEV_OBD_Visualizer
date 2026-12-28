@@ -53,12 +53,12 @@ fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, detail
         Text("${soc.roundToInt()}", color = Ink, fontSize = 84.sp, lineHeight = 84.sp, letterSpacing = (-3).sp)
         Text("%", color = Soft, fontSize = 28.sp, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
         Spacer(Modifier.weight(1f))
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 10.dp)) {
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 8.dp)) {
             Text("${if (kw > 0) f(kw) else "–"} kW", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Medium)
             if (kw > 0 && per100 > 0) Text("${Units.d(kw / per100 * 100).roundToInt()} ${Units.dU} of range an hour", color = Soft, fontSize = 14.sp)
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(80.0, 100.0).forEach { goal ->
             val m = if (kw > 0) Insights.minutesToCharge(soc, kw, s.dc, goal) else null
             Panel(modifier = Modifier.weight(1f)) {
@@ -69,15 +69,15 @@ fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, detail
             }
         }
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
     ChargeBar(soc, alert, s.tint) { alert = it; Prefs.setChargeAlert(ctx, it) }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         val m = if (kw > 0) Insights.minutesToCharge(soc, kw, s.dc, alert.toDouble()) else null
         Text(if (soc >= alert) "Past your $alert% alert" else "Alert at $alert%" + (m?.let { ", ${hm(System.currentTimeMillis() + it * 60_000L)}" } ?: ""), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.weight(1f))
         Text("Drag to change", color = Dim, fontSize = 14.sp)
     }
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 8.dp).clickable(onClickLabel = "Charge details", onClick = details)) {
+    Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp).clickable(onClickLabel = "Charge details", onClick = details)) {
         Stat("Added", f(s.kwh), "kWh", Modifier.weight(1f))
         Stat("Cost at home rate", if (s.dc) "–" else "₹${rupees(s.kwh * Prefs.tariff(ctx) * 1.1)}", "", Modifier.weight(1.2f))
         Stat("Battery", battC?.let { Units.deg(it.toDouble()) } ?: "–", "", Modifier.weight(.8f))

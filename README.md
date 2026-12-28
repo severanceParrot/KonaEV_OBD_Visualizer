@@ -2,7 +2,7 @@
 
 An Android app that reads the Kona Electric over a Bluetooth OBD adapter. It logs every trip (GPS route, energy, driving style), every charge (with charge curves and an optional cost log), and battery and car health. On the car's Android Auto screen it shows four tabs of readings: the car, the current trip, range since the last full charge, and tyres and temperatures. A charging list replaces them while the car charges.
 
-The phone app has no menu bar: the home screen shows the car and a card for each part of it, and every card opens its page. Your own readings on the home screen, and the car screen pages, are dashboards you can rearrange in a designer with a live preview. Units (km or miles, °C or °F, psi, bar or kPa, and six efficiency units) are set in **Setup → Units**. Trips can be exported as JSON for your own analysis.
+The phone app has four tabs: **Live** (the car, its range and every reading it sends), **Trips** (the log, totals, and what moves your range; each trip has graphs of every reading and an analysis of temperature, tyres, speed and energy by use), **Health** (battery, tyres, charging, 12 V) and **Maintenance** (what is due, costs and the logbook). Settings is the icon at the top right. Figures the app works out itself are labelled *Estimate*; those read from the car are *Measured*. The readings pinned on Live, and the car screen pages, are dashboards you can rearrange in a designer with a live preview. Units (km or miles, °C or °F, psi, bar or kPa, and six efficiency units) are set in **Settings → Units**. Trips can be exported as JSON for your own analysis.
 
 All data stays on the phone. There is no account, server or analytics.
 
@@ -70,14 +70,14 @@ This gets the phone app running. Do this first even if you want Android Auto.
 ## 2. First-time setup in the app
 
 1. Pair the OBD adapter in the phone's **Bluetooth settings** first (PIN is usually `1234` or `0000`). The car must be on (READY) or the adapter powered.
-2. Open **Kona Trips → Setup → OBD dongle**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
-3. **Setup → Electricity price**: enter what you pay per kWh at home. The default (₹8) is only a placeholder.
+2. Open **Kona Trips → Settings → OBD dongle**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
+3. **Settings → Electricity price**: enter what you pay per kWh at home. The default (₹8) is only a placeholder.
 4. Go to the **Car** tab and tap the Bluetooth chip at the top right. Allow **location** (for the route map) and **notifications** (the recording notice).
-5. Optional: **Setup → Start automatically → Choose your car** and pick the car's own Bluetooth (the one used for calls). Recording then starts when the phone connects to the car. For the route map on these trips, set the app's location permission to **Allow all the time**.
+5. Optional: **Settings → Start automatically → Choose your car** and pick the car's own Bluetooth (the one used for calls). Recording then starts when the phone connects to the car. For the route map on these trips, set the app's location permission to **Allow all the time**.
 
 Trips appear on the **Trips** tab after you drive at least 300 m. Charges are logged on the **Charging** tab.
 
-**Before you reinstall or uninstall:** use **Setup → Back up trips → Save backup**. Uninstalling deletes all trips. Note that the backup file in Downloads holds your full GPS history.
+**Before you reinstall or uninstall:** use **Settings → Back up trips → Save backup**. Uninstalling deletes all trips. Note that the backup file in Downloads holds your full GPS history.
 
 ---
 
@@ -114,7 +114,7 @@ Android Auto only shows apps that were installed from Google Play. A sideloaded 
 
 **Updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build again (step 3), and upload a new internal testing release.
 
-**Moving from the sideloaded app to the Play app:** they are different packages, so they don't share data. Save a backup in the old app (Setup → Back up trips), install the Play app, then restore it there (Setup → Restore).
+**Moving from the sideloaded app to the Play app:** they are different packages, so they don't share data. Save a backup in the old app (Settings → Back up trips), install the Play app, then restore it there (Settings → Restore).
 
 ---
 
@@ -163,8 +163,8 @@ The head unit shows a Driving / Climate / Electronics / Battery care split, but 
 ## Other Kona versions
 Things are set up for the **India 39.2 kWh, 90-cell** Kona Electric:
 - Battery capacity is `CAPACITY_KWH = 39.2` in `app/src/main/java/com/akki/konatrip/Trips.kt`. The 64 kWh pack also has 98 cells, but the app reads 96 cell slots and the cell map shows 90.
-- Money is shown in ₹. Units are chosen in **Setup → Units** (km or miles, °C or °F, psi/bar/kPa, and kWh/100 km, km/kWh, Wh/km, kWh/100 mi, mi/kWh or Wh/mi). Data is always stored metric. Service intervals stay in km.
-- The OBD byte offsets come from community tables (evDash, JejuSoul) and were checked on one car. If a value looks wrong, use **Setup → Share debug data** (the latest raw replies from the car) to compare against `Obd.kt`.
+- Money is shown in ₹. Units are chosen in **Settings → Units** (km or miles, °C or °F, psi/bar/kPa, and kWh/100 km, km/kWh, Wh/km, kWh/100 mi, mi/kWh or Wh/mi). Data is always stored metric. Service intervals stay in km.
+- The OBD byte offsets come from community tables (evDash, JejuSoul) and were checked on one car. If a value looks wrong, use **Settings → Share debug data** (the latest raw replies from the car) to compare against `Obd.kt`.
 - Four requests at the end of `Kona.SLOW` (climate 7B3 220101/220102, motor 7E2 2101/2102) are probes: they are read and saved in the debug data but not decoded yet. They are there to find the climate and electronics power the head unit shows.
 
 ---
@@ -177,7 +177,7 @@ Things are set up for the **India 39.2 kWh, 90-cell** Kona Electric:
 | `Trips.kt` | Trip samples, summaries, driving score, storage, settings (`Prefs`) |
 | `Charging.kt` | Charge log, charge curves and cost |
 | `CarApp.kt` | Android Auto: an IOT category car app showing your car pages as tabs of text rows (templates only) |
-| `Home.kt`, `TripsUi.kt`, `TripDetail.kt`, `Health.kt`, `MainActivity.kt` | Phone screens (Jetpack Compose); Setup is in `MainActivity.kt` |
+| `Home.kt`, `TripsUi.kt`, `Analysis.kt`, `TripDetail.kt`, `Health.kt`, `MainActivity.kt` | Phone screens (Jetpack Compose); Setup is in `MainActivity.kt` |
 | `Charts.kt`, `Ui.kt` | Trip charts (`TripChart`, `EnergyBars`) and shared UI pieces |
 | `Dash.kt`, `Designer.kt` | Customisable dashboards: the reading catalogue (`Widgets`), saved layouts (`Dash`), and the designer with its live preview |
 | `Units.kt` | Display units (distance, temperature, pressure, efficiency) |

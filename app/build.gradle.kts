@@ -17,8 +17,8 @@ android {
         applicationId = "com.akki.konatrip"
         minSdk = 31
         targetSdk = 36
-        versionCode = 64
-        versionName = "0.40"
+        versionCode = 65
+        versionName = "0.41"
         manifestPlaceholders["label"] = (project.findProperty("appLabel") as String?) ?: "Kona Trips"
         ndk { abiFilters += "arm64-v8a" } // all recent Android phones; keeps the APK small
     }

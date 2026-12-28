@@ -109,7 +109,7 @@ class CarScreen(c: CarContext) : Screen(c) {
         val c = content()
         shown = c.toString()
         val pages = c.pages ?: return MessageTemplate.Builder("No readings from your Kona yet. When you're parked, open Kona Trips on " +
-            "your phone and choose your OBD adapter in Setup. Only look at your phone when it's safe.")
+            "your phone and choose your OBD adapter in Settings. Only look at your phone when it's safe.")
             .setTitle("Kona Trips").setHeaderAction(Action.APP_ICON).build()
         val page = pages[tab]
         val open = { screenManager.push(DetailScreen(carContext, page.carName, page.rows(c.snap!!, aux, c.settling))) }

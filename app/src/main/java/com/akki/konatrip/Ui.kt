@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -71,6 +72,7 @@ val Green = Color(0xFF2EE59D)
 val Accent = Green // "good"
 val Amber = Color(0xFFFF9142)
 val Red = Color(0xFFFF5A5F)
+val Violet = Color(0xFFB794FF) // climate, in energy charts
 
 val Figtree = FontFamily(
     Font(R.font.figtree_regular, FontWeight.Light), // no light cut bundled: big figures use regular
@@ -87,7 +89,7 @@ fun KonaTheme(content: @Composable () -> Unit) = MaterialTheme(
     CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = Figtree, fontFeatureSettings = "tnum", letterSpacing = 0.sp), content = content)
 }
 
-private val Yellow = Color(0xFFFFD166)
+val Yellow = Color(0xFFFFD166)
 /** Efficiency as a colour: green when frugal (9 kWh/100 km), yellow in between, orange when heavy (18). */
 fun consColor(v: Double): Color = if (v.isNaN()) Dim else ((v - 9) / 9).coerceIn(0.0, 1.0).toFloat().let { if (it < .5f) lerp(Green, Yellow, it * 2) else lerp(Yellow, Amber, it * 2 - 1) }
 
@@ -113,10 +115,32 @@ fun f(v: Int?): String = v?.toString() ?: "–"
 fun dateFmt(t: Long): String = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(t))
 fun durFmt(min: Double): String = min.roundToInt().let { if (it < 60) "$it min" else "${it / 60} h ${it % 60} min" }
 
+/** A page's name. As tall as the settings button beside it. */
 @Composable
-fun Header(title: String, sub: String? = null) = Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-    Text(title, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.5).sp)
-    if (sub != null) Text(sub, color = Dim, fontSize = 14.sp)
+fun Header(title: String, sub: String? = null) = Column(Modifier.heightIn(min = 48.dp).padding(end = 56.dp), verticalArrangement = Arrangement.Center) {
+    Text(title, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+    if (sub != null) Text(sub, color = Soft, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Starts a group of cards: set further from what came before than from the cards it names. */
+@Composable
+fun Section(title: String, sub: String? = null) = Column(Modifier.padding(start = 4.dp, top = 16.dp)) {
+    Text(title, color = Ink, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.SemiBold)
+    if (sub != null) Text(sub, color = Soft, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Whether a figure was read from the car or worked out by the app. */
+@Composable
+fun Tag(measured: Boolean) = Text(if (measured) "Measured" else "Estimate", color = if (measured) Green else Yellow, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
+    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background((if (measured) Green else Yellow).copy(alpha = .12f)).padding(horizontal = 8.dp, vertical = 4.dp))
+
+/** Small figures in columns of three: name, value, unit. */
+@Composable
+fun Cells(items: List<Triple<String, String, String>>) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    items.chunked(3).forEach { r -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        r.forEach { (n, v, u) -> Stat(n, v, u, Modifier.weight(1f)) }
+        repeat(3 - r.size) { Box(Modifier.weight(1f)) }
+    } }
 }
 
 /** A card's surface: the page's light falls on its top. */
@@ -130,10 +154,13 @@ fun Lead(text: String, sub: String? = null) = Column(Modifier.padding(bottom = 4
     if (sub != null) Text(sub, color = Soft, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
-/** Page margins inside the system bars. [hero] is how much is left clear at the top for the car. */
+/** Height of the tab bar with the gap under it. */
+val BAR = 72.dp
+
+/** Page margins inside the system bars. [hero] is how much is left clear at the top for the car; [bar] = the tab bar is showing. */
 @Composable
-fun pagePadding(hero: Int) = WindowInsets.systemBars.asPaddingValues().let {
-    PaddingValues(16.dp, it.calculateTopPadding() + hero.dp, 16.dp, it.calculateBottomPadding() + 24.dp)
+fun pagePadding(hero: Int, bar: Boolean = true) = WindowInsets.systemBars.asPaddingValues().let {
+    PaddingValues(16.dp, it.calculateTopPadding() + hero.dp, 16.dp, it.calculateBottomPadding() + 24.dp + if (bar) BAR else 0.dp)
 }
 
 /** One of the app's own line icons, from its path on a 24 × 24 grid. */
@@ -159,7 +186,9 @@ object Icons24 {
     const val GO = "M9 5l7 7 -7 7"
     const val BACK = "M15 5l-7 7 7 7"
     const val PLUS = "M12 5v14M5 12h14"
-    const val TUNE = "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4"
+    const val GEAR = "M12 9a3 3 0 1 0 .01 0M12 5.4a6.6 6.6 0 1 0 .01 0M12 2.4v3M12 18.6v3M2.4 12h3M18.6 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"
+    const val CHECK = "M5 12.5l4.5 4.5L19 7.5"
+    const val PULSE = "M2.5 12.5h4l3 -7.5 5 14 3 -6.5h4"
 }
 
 /** The page's main thing to do. */
@@ -171,8 +200,8 @@ fun BigButton(text: String, icon: String, onClick: () -> Unit) = Row(
 
 @Composable
 fun Panel(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(lit()).padding(18.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit()).padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
 ) {
     if (title != null) Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     content()
@@ -181,15 +210,15 @@ fun Panel(title: String? = null, modifier: Modifier = Modifier, content: @Compos
 @Composable
 fun Stat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier, color: Color = Ink, big: Boolean = false) =
     Column(modifier) {
-        Text(label, color = Dim, fontSize = 12.sp)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = color, fontSize = if (big) 38.sp else 22.sp, fontWeight = if (big) FontWeight.Light else FontWeight.Normal)
-            if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = if (big) 6.dp else 3.dp))
+        Text(label, color = Dim, fontSize = 13.sp, lineHeight = 16.sp)
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.Bottom) {
+            Text(value, color = color, fontSize = if (big) 38.sp else 22.sp, lineHeight = if (big) 44.sp else 28.sp, fontWeight = if (big) FontWeight.Light else FontWeight.Normal, maxLines = 1, softWrap = false)
+            if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(bottom = if (big) 4.dp else 2.dp))
         }
     }
 
 @Composable
-fun Note(text: String) = Text(text, color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
+fun Note(text: String) = Text(text, color = Dim, fontSize = 14.sp, lineHeight = 20.sp)
 
 @Composable
 fun Chip(text: String, color: Color, modifier: Modifier = Modifier, big: Boolean = false) = Text(

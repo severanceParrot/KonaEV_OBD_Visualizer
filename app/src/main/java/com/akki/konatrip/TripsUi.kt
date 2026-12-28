@@ -29,8 +29,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.TextButton
@@ -92,47 +90,43 @@ fun dayLabel(t: Long): String {
 
 fun hm(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
 
-/** Every drive, by day or sorted, and what a week, month or year adds up to. */
+/** Every drive by day or sorted, what a week, month or year adds up to, and what moves your range. */
 @Composable
-fun TripsScreen(live: LiveState, startView: Int = 0, open: (TripSummary) -> Unit) {
+fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
     val ctx = LocalContext.current
     val trips = remember(live.recording) { TripStore.list(ctx) }
     val usual = remember(trips) { allPer100(trips) }
     val tariff = remember { Prefs.tariff(ctx) }
-    var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the log, then week, month, year
+    val soh = remember { CarStore.load(ctx).soh }
+    var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the log, 1 totals, 2 what moves your range
+    var kind by rememberSaveable { mutableIntStateOf(startKind) } // of the totals: 1 week, 2 month, 3 year
     var back by rememberSaveable { mutableIntStateOf(0) } // how many weeks, months or years ago
     var sort by rememberSaveable { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     ScrollsCar(list)
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(52), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Header("Trip log", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total") }
+    @Composable fun chips(names: List<String>, at: Int, set: (Int) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        names.forEachIndexed { i, n -> Chip(n, if (at == i) Blue else Soft, Modifier.selectable(at == i, role = Role.RadioButton) { set(i) }, big = true) }
+    }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(8), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { Header("Trips", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total") }
         if (trips.isEmpty()) {
-            item { Panel { Note("No trips yet. With the adapter plugged in and chosen in Setup, your next drive appears here with its route, speed, temperatures and battery data.") } }
+            item { Panel { Note("No trips yet. With the adapter plugged in and chosen in Settings, your next drive appears here with its route, speed, temperatures and battery data.") } }
             return@LazyColumn
         }
-        item { Segments(listOf("All", "Week", "Month", "Year"), view) { view = it; back = 0 } }
-        if (view > 0) {
-            val p = period(view, back)
+        item { Segments(listOf("Log", "Totals", "Analysis"), view) { view = it } }
+        if (view == 2) { item(key = "range") { RangeAnalysis(trips, soh, open) }; return@LazyColumn }
+        if (view == 1) {
+            val p = period(kind, back)
             val inside = trips.filter { it.start in p.start until p.end }
-            item(key = "p$view$back") { PeriodCard(p, inside, tariff, usual, older = trips.any { it.start < p.start }, newer = back > 0) { back += it } }
-            if (inside.isNotEmpty()) item(key = "speed") { SpeedEfficiency(inside, remember { CarStore.load(ctx).soh }) }
-            if (view == 3) item { AllTime(trips) }
+            item(key = "kinds") { chips(listOf("Week", "Month", "Year"), kind - 1) { kind = it + 1; back = 0 } }
+            item(key = "p$kind$back") { PeriodCard(p, inside, tariff, usual, older = trips.any { it.start < p.start }, newer = back > 0) { back += it } }
+            item(key = "all") { AllTime(trips) }
             return@LazyColumn
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Latest", "Longest", "Used most", "Smoothest").forEachIndexed { i, n ->
-                    Chip(n, if (sort == i) Blue else Soft, Modifier.selectable(sort == i, role = Role.RadioButton) { sort = i }, big = true)
-                }
-            }
-        }
+        item(key = "lately") { EfficiencyCard(trips) }
+        item(key = "sort") { chips(listOf("Latest", "Longest", "Used most", "Smoothest"), sort) { sort = it } }
         if (sort == 0) trips.groupBy { dayLabel(it.start) }.forEach { (day, list) ->
-            item(key = "h$day") {
-                Column(Modifier.padding(top = 10.dp)) {
-                    Text(day, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${Units.df(list.sumOf { it.km })}, ${f(list.sumOf { it.kwh })} kWh, ₹${rupees(list.sumOf { it.kwh } * tariff * 1.1)}", color = Dim, fontSize = 14.sp)
-                }
-            }
+            item(key = "h$day") { Section(day, "${Units.df(list.sumOf { it.km })}, ${f(list.sumOf { it.kwh })} kWh, ₹${rupees(list.sumOf { it.kwh } * tariff * 1.1)}") }
             items(list, key = { it.id }) { t -> TripCard(t, tariff, false) { open(t) } }
         } else items(when (sort) {
             1 -> trips.sortedByDescending { it.km }
@@ -181,14 +175,14 @@ private fun PeriodCard(p: Period, trips: List<TripSummary>, tariff: Double, usua
     var pick by remember(p.start, p.end) { mutableIntStateOf(-1) }
     Row(verticalAlignment = Alignment.Bottom) {
         Text(f(Units.d(if (pick < 0) km.sum() else km[pick]), 0), color = Ink, fontSize = 56.sp, letterSpacing = (-2).sp)
-        Text(" ${Units.dU}", color = Dim, fontSize = 20.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Text(" ${Units.dU}", color = Dim, fontSize = 20.sp, modifier = Modifier.padding(bottom = 8.dp))
         Spacer(Modifier.weight(1f))
         if (pick >= 0) Text(p.parts[pick].first, color = Soft, fontSize = 15.sp, modifier = Modifier.padding(bottom = 12.dp))
     }
     val grow = remember(p.start, p.end) { Animatable(0f) }
     LaunchedEffect(p.start, p.end) { grow.animateTo(1f, tween(700)) }
     val top = max(1.0, km.max())
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         km.forEachIndexed { i, v ->
             Column(Modifier.weight(1f).selectable(pick == i) { pick = if (pick == i) -1 else i }.semantics { contentDescription = "${p.parts[i].first}: ${Units.df(v)}" },
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -197,7 +191,7 @@ private fun PeriodCard(p: Period, trips: List<TripSummary>, tariff: Double, usua
                     drawRoundRect(if (v <= 0) Edge else if (pick < 0 || pick == i) Blue else Blue.copy(alpha = .35f),
                         Offset(0f, size.height - h), Size(size.width, h), CornerRadius(6.dp.toPx().coerceAtMost(h / 2)))
                 }
-                Text(p.parts[i].first, color = if (pick == i) Ink else Dim, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 6.dp))
+                Text(p.parts[i].first, color = if (pick == i) Ink else Dim, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }
@@ -238,24 +232,32 @@ fun partOfDay(t: Long) = when (Calendar.getInstance().apply { timeInMillis = t }
     in 5..11 -> "Morning drive"; in 12..16 -> "Afternoon drive"; in 17..20 -> "Evening drive"; else -> "Night drive"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TripCard(t: TripSummary, tariff: Double, withDate: Boolean, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val route by produceState<List<Pair<Double, Double>>>(emptyList(), t.id) { value = withContext(Dispatchers.IO) { runCatching { TripStore.route(ctx, t.id) }.getOrDefault(emptyList()) } }
     val places by produceState<Pair<String, String>?>(null, t.id) { value = withContext(Dispatchers.IO) { TripStore.places(ctx, t.id) } }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(lit()).clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        RouteThumb(route, consColor(t.per100), Modifier.size(76.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF15202F)))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
-                color = Ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text((if (withDate) SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(t.start)) else "") + "${hm(t.start)}, ${durFmt(t.minutes)}" +
-                if (t.socStart.isNaN() || t.socEnd.isNaN()) "" else ", ${t.socStart.roundToInt()} to ${t.socEnd.roundToInt()}%", color = Dim, fontSize = 14.sp)
-            FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                listOfNotNull(Units.df(t.km) to Ink, if (t.per100.isNaN()) null else "${Units.ef(t.per100)} ${Units.eU}" to consColor(t.per100), "₹${rupees(t.kwh * tariff * 1.1)}" to Soft,
-                    t.outdoorC.takeIf { !it.isNaN() }?.let { Units.deg(it) to tempColor(it) }).forEach { (v, c) -> Text(v, color = c, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit()).clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RouteThumb(route, consColor(t.per100), Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF15202F)))
+            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
+                    color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 24.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((if (withDate) SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(t.start)) else "") + "${hm(t.start)} to ${hm(t.end)}, ${durFmt(t.minutes)}", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
             }
+            Ico(Icons24.GO, Soft.copy(alpha = .7f), 16.dp)
+        }
+        // the same columns on every card, so trips compare down the list
+        Row {
+            @Composable fun cell(n: String, v: String, u: String, c: Color, w: Float) = Column(Modifier.weight(w)) {
+                Row(verticalAlignment = Alignment.Bottom) { Text(v, color = c, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false); if (u.isNotEmpty()) Text(" $u", color = Dim, fontSize = 12.sp, lineHeight = 20.sp, maxLines = 1, softWrap = false) }
+                Text(n, color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            cell("Distance", f(Units.d(t.km)), Units.dU, Ink, 1f)
+            cell(Units.eShort, Units.ef(t.per100), "", consColor(t.per100), 1f)
+            cell("Battery, %", if (t.socStart.isNaN() || t.socEnd.isNaN()) "–" else "${t.socStart.roundToInt()} to ${t.socEnd.roundToInt()}", "", Ink, 1.25f)
+            cell("Outside", Units.deg(t.outdoorC.takeIf { !it.isNaN() }), "", if (t.outdoorC.isNaN()) Dim else tempColor(t.outdoorC), .8f)
+            cell("Cost", "₹${rupees(t.kwh * tariff * 1.1)}", "", Soft, .7f)
         }
     }
 }
