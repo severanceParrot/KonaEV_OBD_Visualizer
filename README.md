@@ -70,7 +70,7 @@ This gets the phone app running. Do this first even if you want Android Auto.
 ## 2. First-time setup in the app
 
 1. Pair the OBD adapter in the phone's **Bluetooth settings** first (PIN is usually `1234` or `0000`). The car must be on (READY) or the adapter powered.
-2. Open **Kona Trips → Settings → OBD dongle**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
+2. Open **Kona Trips → Settings → OBD adapter**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
 3. **Settings → Electricity price**: enter what you pay per kWh at home. The default (₹8) is only a placeholder.
 4. Go to the **Car** tab and tap the Bluetooth chip at the top right. Allow **location** (for the route map) and **notifications** (the recording notice).
 5. Optional: **Settings → Start automatically → Choose your car** and pick the car's own Bluetooth (the one used for calls). Recording then starts when the phone connects to the car. For the route map on these trips, set the app's location permission to **Allow all the time**.

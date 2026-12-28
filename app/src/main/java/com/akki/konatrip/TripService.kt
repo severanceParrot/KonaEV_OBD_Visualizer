@@ -123,7 +123,7 @@ class TripService : Service() {
 
         while (running) {
             val addr = Prefs.dongle(this)
-            if (addr == null) { status("Pick your OBD dongle in Settings"); nap(3000); continue }
+            if (addr == null) { status("Pick your OBD adapter in Settings"); nap(3000); continue }
             try {
                 status("Connecting to dongle…")
                 ElmLink.open(this, addr).use { elm ->

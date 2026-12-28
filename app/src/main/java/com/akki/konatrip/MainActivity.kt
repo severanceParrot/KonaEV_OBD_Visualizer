@@ -165,7 +165,8 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             if (open == null && !stage.covered && shown != Page.DESIGNER) {
                 val top = shown in TABS || shown == Page.DRIVE
                 TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(tab) }), settings = if (top) ({ go(Page.SETUP) }) else null)
-                if (shown != Page.SETUP) TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
+                if (shown == Page.SETUP) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
+                else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
         }
     }
@@ -249,7 +250,7 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var dongle by remember { mutableStateOf(Prefs.dongle(ctx)) }
-    Panel("OBD dongle") {
+    Panel("OBD adapter") {
         Note("Pair the Vgate in Bluetooth settings first. It shows up as Android-Vlink, PIN 1234 or 0000. Then pick it below.")
         OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings") }
         if (!granted) Button(onClick = { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Allow Bluetooth access") }

@@ -110,7 +110,7 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit =
 @Composable
 private fun HealthCards(s: LiveState, car: CarData, go: (Page) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    HomeCard("Tyres", Amber, Modifier.weight(1f), { go(Page.TYRES) }) {
+    HomeCard("Tyres", if (car.tyres?.any { it.first < LOW_PSI } == true) Amber else Green, Modifier.weight(1f), { go(Page.TYRES) }) {
         val t = car.tyres
         Row(Modifier.fillMaxWidth().height(120.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun side(a: Int, b: Int, end: Boolean) = Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
@@ -126,9 +126,9 @@ private fun HealthCards(s: LiveState, car: CarData, go: (Page) -> Unit) = Row(ho
         val c = remember(s.charge == null) { ChargeLog.list(ctx) }.firstOrNull()
         Figure(c?.let { "+${(it.socTo - it.socFrom).roundToInt()}" } ?: "–", if (c == null) "" else "%", c?.let { "${f(it.kwh)} kWh, ${agoFmt(it.end)}" } ?: "None logged yet")
         Spacer(Modifier.weight(1f))
-        Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+        if (c != null) Canvas(Modifier.fillMaxWidth().height(24.dp)) {
             val r = CornerRadius(8.dp.toPx()); drawRoundRect(Color.White.copy(alpha = .07f), cornerRadius = r)
-            if (c != null) { val x = size.width * (c.socFrom / 100).toFloat(); val w = size.width * ((c.socTo - c.socFrom) / 100).toFloat()
+            run { val x = size.width * (c.socFrom / 100).toFloat(); val w = size.width * ((c.socTo - c.socFrom) / 100).toFloat()
                 drawRoundRect(c.tint.copy(alpha = .28f), size = Size(x + w, size.height), cornerRadius = r)
                 drawRoundRect(c.tint, Offset(x, 0f), Size(w, size.height), r) }
         }

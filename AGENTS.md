@@ -35,7 +35,7 @@ The app is set up for the **India 39.2 kWh** Kona Electric (90 cells, ₹, km, p
 ## Step 3: First run (the owner does this on the phone)
 Walk them through it:
 1. Pair the OBD adapter in Android **Bluetooth settings** (PIN `1234` or `0000`), with the car in READY.
-2. **Settings → OBD dongle →** allow Bluetooth and pick the adapter (**Show all paired devices** if it isn't listed).
+2. **Settings → OBD adapter →** allow Bluetooth and pick the adapter (**Show all paired devices** if it isn't listed).
 3. **Settings → Electricity price**: their home rate per kWh. The default 8 is a placeholder.
 4. **Live tab →** tap the plug button at the top right, and allow location and notifications. If they denied location before, they must allow it in Android **Settings → Apps → Kona Trips → Permissions**, because the app won't ask again.
 5. Optional: **Settings → Start automatically → Choose your car** (the car's own Bluetooth), then set location to **Allow all the time**.

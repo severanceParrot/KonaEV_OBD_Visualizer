@@ -155,10 +155,10 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, 
     val scroll = rememberScrollState()
     ScrollsCar(scroll)
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(8)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.Top) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text("Kona", fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Kona", fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     BatteryIcon(snap.soc, s.charge != null)
                     Text(snap.soc?.let { "${it.roundToInt()}%" } ?: "Not read yet", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(start = 8.dp))
                 }
@@ -179,7 +179,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, 
 
         RangeCard(snap, s.charge != null)
         s.charge?.let { NowCard(Icons24.BOLT, if (it.dc) Blue else Green, "${f(-(s.car.powerKw ?: 0.0))} kW", "${f(it.kwh)} kWh added") { go(Page.CHARGE) } }
-        alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub) { go(to) } }
+        alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub, setup = to == Page.SETUP) { go(to) } }
 
         val connected = s.running && s.car.socBms != null
         val pins = remember { Dash.phone(ctx) }
@@ -283,9 +283,9 @@ private fun NowCard(icon: String, tint: Color, big: String, sub: String, onClick
 }
 
 @Composable
-private fun AlertCard(title: String, sub: String, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.lerp(Color(0xFF14161A), Amber, .17f)).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-    Ico(Icons24.WARN, Amber, 26.dp)
+private fun AlertCard(title: String, sub: String, setup: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.lerp(Color(0xFF14161A), if (setup) Blue else Amber, .17f)).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Ico(if (setup) Icons24.PLUS else Icons24.WARN, if (setup) Blue else Amber, 24.dp)
     Column(Modifier.padding(start = 16.dp)) { Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text(sub, color = Soft, fontSize = 14.sp) }
 }
 

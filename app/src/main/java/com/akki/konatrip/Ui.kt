@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -84,6 +83,8 @@ val Figtree = FontFamily(
 @Composable
 fun KonaTheme(content: @Composable () -> Unit) = MaterialTheme(
     darkColorScheme(primary = Blue, onPrimary = Bg, background = Bg, surface = CardC, onSurface = Ink, secondaryContainer = Edge),
+    // Material's own parts (buttons, fields, dialogs) in the same typeface
+    typography = androidx.compose.material3.Typography().run { copy(labelLarge = labelLarge.copy(fontFamily = Figtree), bodyLarge = bodyLarge.copy(fontFamily = Figtree), bodyMedium = bodyMedium.copy(fontFamily = Figtree), bodySmall = bodySmall.copy(fontFamily = Figtree), headlineSmall = headlineSmall.copy(fontFamily = Figtree)) },
 ) {
     // same width for every digit, so live figures don't jitter
     CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = Figtree, fontFeatureSettings = "tnum", letterSpacing = 0.sp), content = content)
@@ -117,9 +118,9 @@ fun durFmt(min: Double): String = min.roundToInt().let { if (it < 60) "$it min" 
 
 /** A page's name. As tall as the settings button beside it. */
 @Composable
-fun Header(title: String, sub: String? = null) = Column(Modifier.heightIn(min = 48.dp).padding(end = 56.dp), verticalArrangement = Arrangement.Center) {
-    Text(title, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
-    if (sub != null) Text(sub, color = Soft, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
+fun Header(title: String, sub: String? = null) = Column(Modifier.padding(end = 56.dp)) {
+    Text(title, fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+    if (sub != null) Text(sub, color = Soft, fontSize = 15.sp, lineHeight = 20.sp)
 }
 
 /** Starts a group of cards: set further from what came before than from the cards it names. */
