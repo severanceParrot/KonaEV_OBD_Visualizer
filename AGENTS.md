@@ -71,7 +71,9 @@ Android Auto hides sideloaded apps of this kind, even with its "Unknown sources"
 5. If the sideloaded build is installed, move the data: **Back up trips** in the old app, install the Play app, **Restore** in the new one, then uninstall the old one.
 6. In the car, open **Kona Trips** from the Android Auto launcher (needs car app API 6 or later, which current Android Auto has).
 
-**Updating later:** raise `versionCode` and `versionName` in `app/build.gradle.kts` (and the version text in the Setup footer in `MainActivity.kt`), run `./gradlew bundlePlayRelease`, and the owner uploads a new internal testing release.
+**Car screens:** `play` = tiles, for any track. `internal` (`./gradlew bundleInternalRelease`) = the drawn, moving screen in `app/src/internal`, for Play's internal testing track only; never upload or promote it to closed, open or production.
+
+**Updating later:** raise `versionCode` and `versionName` in `app/build.gradle.kts`, run `./gradlew bundlePlayRelease`, and the owner uploads a new internal testing release.
 
 ## Troubleshooting
 | Symptom | Likely cause |

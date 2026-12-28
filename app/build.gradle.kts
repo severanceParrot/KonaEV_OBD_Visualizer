@@ -17,8 +17,8 @@ android {
         applicationId = "com.akki.konatrip"
         minSdk = 31
         targetSdk = 36
-        versionCode = 66
-        versionName = "0.41"
+        versionCode = 67
+        versionName = "0.42"
         manifestPlaceholders["label"] = (project.findProperty("appLabel") as String?) ?: "Kona Trips"
         ndk { abiFilters += "arm64-v8a" } // all recent Android phones; keeps the APK small
     }
@@ -34,6 +34,9 @@ android {
     productFlavors {
         create("side") { dimension = "dist" }
         create("play") { dimension = "dist"; applicationId = (project.findProperty("playAppId") as String?) ?: "dev.akki.konacluster" }
+        // The same Play app with the drawn, moving car screen (src/internal). Play's INTERNAL TESTING track only: Google doesn't
+        // review that one, and rejects a drawn screen on open testing and production. Upload "play" there instead.
+        create("internal") { dimension = "dist"; applicationId = (project.findProperty("playAppId") as String?) ?: "dev.akki.konacluster"; versionNameSuffix = "-internal" }
     }
     buildTypes {
         release { signingConfig = if (hasKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug") }

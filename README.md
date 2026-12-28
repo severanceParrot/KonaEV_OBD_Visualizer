@@ -8,6 +8,8 @@ All data stays on the phone. There is no account, server or analytics.
 
 > **Using an AI coding agent?** Point it at [`AGENTS.md`](AGENTS.md). It holds step-by-step setup instructions written for agents (Claude Code, Codex, Cursor and others). For example: *"Read AGENTS.md and set this app up for my car."*
 
+**Two car screens.** The `play` build uses the tiles above and is the one for open testing and production. The `internal` build (since 0.42) has a drawn, moving retro dash instead: speed, power and regen, range, the last 10 km of consumption, tyres and charging. Google [doesn't review Android Auto on the internal testing track](https://developer.android.com/training/cars/distribute), but blocks drawn screens on open testing and production, so upload `internal` to **internal testing only** and never promote it. Its code and pictures live in `app/src/internal`, so the other builds can't contain them. Pages you made in the designer show on the `play` car screen only.
+
 **Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.38 (code 61) turns them into icon tiles that say what the readings mean, with a tap for detail; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
@@ -192,7 +194,7 @@ Data on the phone (app-private storage): `files/trips/<id>.csv` (one row per ~se
 Everything is stored only on the phone. The app makes two kinds of network request: map tiles from OpenStreetMap, and place names for trip start and end points from Android's geocoder (Google). Backups and shared debug files leave the phone only when you choose to share them.
 
 ## Credits
-The car renders are made from ["2019 Hyundai Kona EV"](https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e) by tonielpro520 on Sketchfab, licensed CC BY 4.0. Maps © OpenStreetMap contributors. PID tables thanks to the evDash and JejuSoul projects.
+The car renders are made from ["2019 Hyundai Kona EV"](https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e) by tonielpro520 on Sketchfab, licensed CC BY 4.0. The internal build's line drawings (`app/src/internal/assets/retro`) are made from the same model, and its lettering is [Michroma](https://github.com/googlefonts/Michroma-font) (SIL Open Font License). Maps © OpenStreetMap contributors. PID tables thanks to the evDash and JejuSoul projects.
 
 ## Licence
 The code is MIT licensed (see `LICENSE`). The car renders in `app/src/main/assets/car` and `app/src/main/assets/aa` keep the 3D model's CC BY 4.0 licence and its credit above. Hyundai and Kona are trademarks of Hyundai Motor Company. This project is not affiliated with Hyundai.
