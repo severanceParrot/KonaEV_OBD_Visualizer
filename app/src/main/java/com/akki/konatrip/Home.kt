@@ -184,7 +184,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit) {
         RangeCard(snap, s.charge != null)
         s.charge?.let { NowCard(Icons24.BOLT, if (it.dc) Blue else Green, "${f(-(s.car.powerKw ?: 0.0))} kW", "${f(it.kwh)} kWh added") { go(Page.CHARGE) } }
         if (s.recording) NowCard(Icons24.DRIVE, Blue, "${f(Units.spd(s.kmh ?: 0.0), 0)} ${Units.sU}", "Open the live drive") { go(Page.DRIVE) }
-        alerts(ctx, car, log).forEach { (title, sub, to) -> AlertCard(title, sub) { go(to) } }
+        alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub) { go(to) } }
 
         Row(Modifier.fillMaxWidth()) {
             listOf(Triple("Tyre change", Icons24.TYRE, "tyres"), Triple("Service", Icons24.TOOL, "service"), Triple("12 V battery", Icons24.CELL, "battery12v"), Triple("Expense", Icons24.RUPEE, "other")).forEach { (name, icon, kind) ->
@@ -259,8 +259,9 @@ private fun minutesTo(s: LiveState): Pair<Int, Int>? {
 }
 
 /** What needs you, from real readings only: a low tyre, a job coming due, or no adapter chosen yet. */
-fun alerts(ctx: Context, car: CarData, log: List<LogEntry>, now: Long = System.currentTimeMillis()): List<Triple<String, String, Page>> = buildList {
+fun alerts(ctx: Context, car: CarData, log: List<LogEntry>, noTrips: Boolean = false, now: Long = System.currentTimeMillis()): List<Triple<String, String, Page>> = buildList {
     if (Prefs.dongle(ctx) == null) add(Triple("Choose your adapter", "Then the car's own figures fill this page", Page.SETUP))
+    if (noTrips) add(Triple("Have trips in another copy?", "Save a backup there, then restore it in Setup", Page.SETUP))
     car.tyres?.forEachIndexed { i, (psi, _) -> if (psi < LOW_PSI) add(Triple("${WHEELS[i]} tyre is low", "${Units.pf(psi)} ${Units.pU} when last read", Page.TYRES)) }
     Logbook.reminders(log).filter { it.soon(car.odoKm, now) }.forEach { add(Triple("${it.name} is coming up", it.leftText(car.odoKm, now).replaceFirstChar(Char::uppercase), if (it.key == "rotation") Page.TYRES else Page.SERVICE)) }
 }
@@ -288,6 +289,7 @@ fun levelColor(soc: Double?, charging: Boolean = false) = if (charging) Green el
 /** How far it goes now, what moved that, and the battery as a bar of light. */
 @Composable
 private fun RangeCard(snap: Snap, charging: Boolean) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(lit(levelColor(snap.soc), .16f)).padding(18.dp)) {
+    if (snap.soc == null) { Text("Range", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text("Appears after the first connection to the car.", color = Soft, fontSize = 14.sp); return@Column }
     val range by animateIntAsState(snap.rangeKm?.let { Units.d(it) }?.roundToInt() ?: 0, tween(1200), label = "range")
     Row(verticalAlignment = Alignment.Bottom) {
         Text(if (snap.rangeKm == null) "––" else "$range", fontSize = 60.sp, lineHeight = 60.sp, color = Ink, letterSpacing = (-2).sp, fontWeight = FontWeight.Medium)
@@ -301,7 +303,7 @@ private fun RangeCard(snap: Snap, charging: Boolean) = Column(Modifier.fillMaxWi
         val r = CornerRadius(size.height / 2); drawRoundRect(Color.White.copy(alpha = .08f), cornerRadius = r)
         if (fill > 0) drawRoundRect(Brush.horizontalGradient(listOf(c.copy(alpha = .55f), c), endX = size.width * fill), size = Size((size.width * fill).coerceAtLeast(size.height), size.height), cornerRadius = r)
     }
-    Text(if (snap.soc == null) "Connect once to read the battery" else "Predicted range at ${Units.ef(snap.per100)} ${Units.eU}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+    Text("Predicted range at ${Units.ef(snap.per100)} ${Units.eU}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
 }
 
 @Composable

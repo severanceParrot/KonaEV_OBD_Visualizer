@@ -154,6 +154,9 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                     }
                 }
             }
+            // scrolled content goes dark behind the clock
+            if (page == Page.HOME && open == null) Box(Modifier.fillMaxWidth().height(inset + 14.dp).drawBehind {
+                drawRect(Brush.verticalGradient(.65f to Bg, 1f to Color.Transparent), alpha = (stage.scroll / 40).coerceIn(0f, 1f)) })
             if (page != Page.HOME && page != Page.DESIGNER && open == null && !stage.covered) BackBar(stage, inset) { go(Page.HOME) }
         }
     }
