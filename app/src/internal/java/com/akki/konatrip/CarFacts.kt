@@ -20,15 +20,17 @@ class CarFacts(
     val tyres: List<Tyre>? = null, val settling: Boolean = false,
     val softKm: Double? = null,
     val cells: List<Double> = emptyList(), val fastKw: Double? = null, val log: Log = Log(),
-    val homeCost: Double? = null, val fastCost: Double? = null, // ₹ a km
+    val homeCost: Double? = null, // ₹ a km
+    val soh: Double? = null, val climateKm: Double? = null, // health as the car says; range an hour of climate and electronics takes
     val charge: Charge? = null,
-    /** Launches and stops of this drive, newest last, and your quickest to 50 and 100 (km/h; 30 and 60 in mph). */
-    val runs: List<Move> = emptyList(), val best: Pair<Double?, Double?> = null to null,
     val trip: Trip? = null, val since: Since? = null,
 ) {
-    /** [week] = psi lost a week against the other three (so weather cancels out); null = not enough trips yet. */
-    class Tyre(val psi: Double, val low: Boolean, val week: Double?) {
-        val leaking get() = week != null && week >= LEAK
+    /**
+     * [week] = psi lost a week against the other three (so weather cancels out); null = not enough trips yet.
+     * [waiting] = not sent since the car came on: [psi] is then what it read last time (NaN = never), and nothing is judged from it.
+     */
+    class Tyre(val psi: Double, val low: Boolean, val week: Double?, val waiting: Boolean = false) {
+        val leaking get() = !waiting && week != null && week >= LEAK
         val days get() = if (leaking) ((psi - Insights.LOW_PSI) / week!! * 7).coerceAtLeast(0.0) else null
     }
     /** [stop] = where charging on stops being worth the wait; [vsKw] = power against your past charges at this level. */
@@ -37,7 +39,9 @@ class CarFacts(
     class Trip(val start: Long, val done: Boolean, val less: Double?, val why: String?, val uses: List<Pair<String, Double>>, val km: Double, val minutes: Double,
         val per100: Double?, val pct: Double?, val backKm: Double?, val cost: Double)
     /** Everything since the last charge of any size, which ended at [to] %. [parked] = % lost standing. */
-    class Since(val at: Long, val to: Double, val used: Double, val km: Double, val drives: Int, val per100: Double?, val less: Double?, val parked: Double?, val cost: Double, val perDay: Double?)
+    class Since(val at: Long, val to: Double, val used: Double, val km: Double, val drives: Int, val per100: Double?, val less: Double?, val parked: Double?, val cost: Double, val perDay: Double?, val list: List<Drive> = emptyList())
+    /** One drive since the charge, newest first. */
+    class Drive(val start: Long, val km: Double, val pct: Double, val cost: Double)
     /** What needs the trip and charge files: read off the main thread, now and then. */
     class Log(val backKm: Double? = null, val toHome: Boolean = false, val sagMv: Double? = null, val leaks: List<Double?> = emptyList(), val bestPsi: Double? = null,
         val capacity: Double? = null, val parkedPct: Double? = null, val fastRate: Double? = null, val curves: Map<Boolean, Map<Int, Double>> = emptyMap(),
@@ -54,7 +58,7 @@ class CarFacts(
         /** How much road the consumption graph covers: 10 km, or 6 miles. */
         val window get() = if (Units.mi) 6 * Units.MI else 10.0
 
-        fun of(s: Snap, aux: Double?, bars: List<Double?>, settling: Boolean, log: Log = Log(), runs: List<Move> = emptyList(), best: Pair<Double?, Double?> = null to null): CarFacts {
+        fun of(s: Snap, aux: Double?, bars: List<Double?>, settling: Boolean, log: Log = Log()): CarFacts {
             val car = s.car; val now = s.live.trip?.takeIf { s.live.recording }; val soc = s.soc
             val p = s.prediction; val known = s.trips.any { it.km >= 1 }
             val kwh = soc?.let { kwhLeft(it, car.soh) }
@@ -65,7 +69,7 @@ class CarFacts(
             val last = s.trips.firstOrNull().takeIf { now == null && it != null && it.km >= 1 }; val others = s.trips.filter { it.id != last?.id && it.km >= 1 }
             val vs = if (last != null) allPer100(others).takeIf { !it.isNaN() }?.let { (1 - last.per100 / it) * last.km } else kwh?.takeIf { known }?.let { it / p.per100 * 100 - km(it) }
             fun rate(perKwh: Double) = perKwh * p.usual / 100
-            val day = perDay(s.trips, s.now)
+            val day = perDay(s.trips, s.now); val tyres = tyresOf(car.tyres, s.live.car.tyres.takeIf { s.ready }, s.ready, log.leaks)
             val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
             return CarFacts(s.ready, s.live.kmh.takeIf { s.ready }, s.live.car.powerKw, soc, p.usual.takeIf { known }, kwh, aux ?: Insights.AUX_GUESS,
                 vs, if (last != null) causeOf(last, others, (vs ?: 0.0) < 0) else p.reasons.maxByOrNull { abs(it.per100) }?.name?.takeIf { vs != null && abs(vs) >= 2 }, last != null,
@@ -78,11 +82,8 @@ class CarFacts(
                     "Braking gave back" to now?.let { km(it.regenKwh) },
                     "Climate, each hour" to aux?.let { -km(it) },
                 ),
-                car.tyres?.takeIf { it.size >= 4 }?.let { t -> t.take(4).mapIndexed { i, (psi, _) ->
-                    val rest = t.take(4).filterIndexed { j, _ -> j != i }.map { it.first }.average()
-                    Tyre(psi, psi < Insights.LOW_PSI || rest - psi >= 3, log.leaks.getOrNull(i)) } },
-                settling, log.bestPsi?.let { best -> car.tyres?.map { it.first }?.average()?.let { reason(RangeReason("", pressureKwh(Insights.ROLL, it, best))) } }?.takeIf { !it.isNaN() },
-                car.cells.filterNotNull(), car.maxRegenKw?.takeIf { it > 0 }?.coerceAtMost(DC_KW), log, rate(s.tariff * 1.1), log.fastRate?.let(::rate),
+                tyres, settling, log.bestPsi?.takeIf { !settling && tyres != null && tyres.none { it.waiting } }?.let { best -> reason(RangeReason("", pressureKwh(Insights.ROLL, tyres!!.map { it.psi }.average(), best))) }?.takeIf { !it.isNaN() },
+                car.cells.filterNotNull(), car.maxRegenKw?.takeIf { it > 0 }?.coerceAtMost(DC_KW), log, rate(s.tariff * 1.1), car.soh, aux?.let(::km),
                 s.live.charge?.let { c ->
                     val kw = -(s.live.car.powerKw ?: 0.0); val at = soc ?: c.socTo; val curve = log.curves[c.dc]
                     val stop = if (c.dc && curve != null) stopAt(curve) else 80
@@ -93,9 +94,19 @@ class CarFacts(
                         curve?.get((at / 5).toInt())?.let { kw - it }.takeIf { kw > .5 },
                         if (!c.dc) (if (kw > 6.3) "Car's own charger is flat out" else "The plug is the limit")
                         else if (most == null) "Fast charging" else if (most > maxOf(kw, 1.0) * 1.25 && kw < DC_KW - 2) "The charger is the limit" else "The battery is the limit")
-                }, runs.filter { it.at >= (s.trip?.start ?: 0) }, best,
+                },
                 s.trip?.let { tripOf(it, now == null, s.trips.filter { o -> o.id != it.id && o.km >= 1 }, log.uses, p.usual, s.tariff) },
                 log.charged?.let { (at, to) -> soc?.let { sinceOf(at, to, it, s.trips, now, s.tariff, day) } })
+        }
+
+        /** Wheel by wheel: [live] when it has come in, else waiting with the last known one; parked, the last known ones stand. A late reading changes all four. */
+        fun tyresOf(known: List<Pair<Double, Int>>?, live: List<Pair<Double, Int>>?, ready: Boolean, leaks: List<Double?>): List<Tyre>? {
+            val t = known?.takeIf { it.size >= 4 }?.take(4)?.map { it.first } ?: return if (ready) List(4) { Tyre(Double.NaN, false, null, true) } else null
+            val wait = List(4) { i -> t[i].isNaN() || ready && live?.getOrNull(i)?.first?.isNaN() != false }
+            return List(4) { i ->
+                val rest = t.filterIndexed { j, _ -> j != i && !wait[j] }.average()
+                Tyre(t[i], !wait[i] && (t[i] < Insights.LOW_PSI || rest - t[i] >= 3), leaks.getOrNull(i), wait[i])
+            }
         }
 
         fun tripOf(t: TripSummary, done: Boolean, others: List<TripSummary>, uses: List<EnergyUse>?, usual: Double, tariff: Double): Trip {
@@ -110,7 +121,8 @@ class CarFacts(
             val (new, old) = (listOfNotNull(live) + trips.filter { it.id != live?.id }).partition { it.start >= at }
             val used = (to - soc).coerceAtLeast(0.0); val per = allPer100(new).takeIf { !it.isNaN() }; val driven = new.sumOf { it.socStart - it.socEnd }
             return Since(at, to, used, new.sumOf { it.km }, new.size, per, per?.let { allPer100(old).takeIf { !it.isNaN() }?.let { u -> (1 - per / u) * 100 } },
-                (used - driven).takeIf { !it.isNaN() }?.coerceAtLeast(0.0), new.sumOf { it.kwh } * tariff * 1.1, perDay)
+                (used - driven).takeIf { !it.isNaN() }?.coerceAtLeast(0.0), new.sumOf { it.kwh } * tariff * 1.1, perDay,
+                new.sortedByDescending { it.start }.map { Drive(it.start, it.km, (it.socStart - it.socEnd).coerceAtLeast(0.0), it.kwh * tariff * 1.1) })
         }
         private val SHORT = mapOf(AIR to "Air", ROLLING to "Tyres", SPEEDING to "Speeding up", CLIMATE to "Climate", HILLS to "Hills")
 

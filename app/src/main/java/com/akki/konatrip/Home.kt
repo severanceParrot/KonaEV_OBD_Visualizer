@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Image
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,10 +134,10 @@ fun agoFmt(t: Long): String {
 fun sohVerdict(soh: Double?) = when { soh == null -> "–"; soh >= 95 -> "Excellent"; soh >= 88 -> "Good"; soh >= 80 -> "Fair"; else -> "Worn" }
 
 /**
- * Live: how far the car goes and why, anything that needs you, and every reading the car sends, live or as last read.
+ * Home: the car, how far it goes, anything that needs you, the last drive and charge, and the readings you pinned. The rest is a tap away.
  */
 @Composable
-fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, LiveState>> = emptyList(), open: (TripSummary) -> Unit = {}, go: (Page) -> Unit) {
+fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) -> Unit = {}, go: (Page) -> Unit) {
     val ctx = LocalContext.current
     val trips = remember(s.recording) { TripStore.list(ctx) }
     val log = remember { Logbook.list(ctx) }
@@ -153,6 +154,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, 
         }
     }
     val scroll = rememberScrollState()
+    var every by rememberSaveable { mutableStateOf(false) }
     ScrollsCar(scroll)
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(8)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -175,25 +177,22 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, 
             RoundButton(Icons24.PLUG, when { !s.running -> "Connect to the car"; else -> "Disconnect from the car" }, if (!s.running) null else if (s.car.socBms != null) Green else Amber, connect)
             Spacer(Modifier.width(56.dp)) // the settings button, which every tab has, sits here
         }
+        Spacer(Modifier.height(238.dp)) // the car stands here
         RangeCard(snap, s.charge != null)
         s.charge?.let { NowCard(Icons24.BOLT, if (it.dc) Blue else Green, "${f(-(s.car.powerKw ?: 0.0))} kW", "${f(it.kwh)} kWh added") { go(Page.CHARGE) } }
         alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub, setup = to == Page.SETUP) { go(to) } }
 
+        trips.firstOrNull()?.let { t -> Section("Last trip"); LastDrive(t) { open(t) } }
         if (s.charge == null) LastCharge { go(Page.CHARGE) }
 
-        val connected = s.running && s.car.socBms != null
+        if (savedAt == 0L && !s.running) return@Column
         val pins = remember { Dash.phone(ctx) }
-        if (savedAt != 0L || connected) Section("Live data", if (connected) "Reading now" else "As the car last sent it, ${agoFmt(savedAt)}")
-        if (connected) LiveGraph(past)
-        Column {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pinned", color = Soft, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                TextButton({ go(Page.DESIGNER) }) { Text("Change", color = Soft) }
-            }
-            MyReadings(pins, snap, trips)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) { Box(Modifier.weight(1f)) { Section("Your car") }; TextButton({ go(Page.DESIGNER) }) { Text("Change", color = Soft) } }
+        MyReadings(pins, snap, trips)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).clickable(role = Role.Button) { every = !every }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (every) "Hide the other readings" else "Every reading the car sends", color = Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Ico(if (every) Icons24.UP else Icons24.DOWN, Soft, 18.dp)
         }
-        AllReadings(car, pins.map(Dash::id).toSet())
-        trips.firstOrNull()?.let { t -> Section("Last drive"); LastDrive(t) { open(t) } }
+        if (every) AllReadings(car, pins.map(Dash::id).toSet())
     }
 }
 
@@ -214,7 +213,7 @@ fun AllReadings(car: CarData, pinned: Set<String> = emptySet()) {
     group("Temperatures", *listOf("outside" to Triple("Outside", t(car.outdoorC), Units.tU), "cabin" to Triple("Cabin", t(car.indoorC), Units.tU), "coolant" to Triple("Coolant", t(car.inletC), Units.tU)).filter { it.first !in pinned }.map { it.second }.toTypedArray(),
         *(if (car.moduleTemps.isNotEmpty()) car.moduleTemps.mapIndexed { i, c -> Triple("Module ${i + 1}", t(c), Units.tU) } else listOf(Triple("Battery", t(car.battMaxC), Units.tU))).toTypedArray())
     car.tyres?.let { w -> Panel("Tyres") { w.indices.chunked(2).forEach { r -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { r.forEach { i ->
-        Stat(WHEELS[i], Units.pf(w[i].first), "${Units.pU}, ${Units.deg(w[i].second.toDouble())}", Modifier.weight(1f), color = if (w[i].first < LOW_PSI) Amber else Ink) } } } } }
+        Stat(WHEELS[i], if (w[i].first.isNaN()) "Waiting" else Units.pf(w[i].first), if (w[i].first.isNaN()) "" else "${Units.pU}, ${Units.deg(w[i].second.toDouble())}", Modifier.weight(1f), color = if (w[i].first < LOW_PSI) Amber else Ink) } } } } }
     group("Car", Triple("Odometer", big(car.odoKm?.let { Units.d(it.toDouble()) }), Units.dU), Triple("12 V battery", n(car.auxV, 1), "V"), Triple("Switched on", big(car.opHours), "h"),
         Triple("Energy out", n(car.cedKwh?.div(1000), 2), "MWh"), Triple("Energy in", n(car.cecKwh?.div(1000), 2), "MWh"), Triple("Full cycles", big(car.cedKwh?.div(CAPACITY_KWH)), ""))
 }
@@ -348,7 +347,7 @@ private fun LastDrive(t: TripSummary, onClick: () -> Unit) {
 
 /** Plain bars with a letter under each. */
 @Composable
-private fun Bars(v: List<Double>, names: List<String>?, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, color: (Double) -> Color) {
+internal fun Bars(v: List<Double>, names: List<String>?, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, color: (Double) -> Color) {
     val grow = remember { Animatable(0f) }
     LaunchedEffect(Unit) { grow.animateTo(1f, tween(800, easing = FastOutSlowInEasing)) }
     val top = maxOf(1.0, v.maxOrNull() ?: 1.0)

@@ -37,7 +37,7 @@ class DrawnCarService : CarAppService() {
 }
 
 /**
- * Drive, Current trip, Since last charge, Energy, Replay, Battery and Car, changed by swiping or the ‹ › buttons (they hide after a
+ * Drive, This trip, Since last charge, Battery health and Tyres, changed by swiping or the ‹ › buttons (they hide after a
  * few seconds); the last one is remembered. Charging joins them, and comes up by itself, while the car charges.
  */
 class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
@@ -46,7 +46,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var card = Rect() // split screen: our half, widest seen (the buttons may take a bite out of it while they show)
     private val art = CarArt(c.assets)
     private var start = 0L
-    private var page = Prefs.aaPage(c).coerceIn(0, CarArt.CAR)
+    private var page = Prefs.aaPage(c).coerceIn(0, CarArt.TYRES)
     private var from = page
     private var dir = 1
     private var movedAt = -9f
@@ -153,7 +153,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
         }
-        data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log, TripService.moves, (if (Units.mi) 2 else 0).let { Prefs.best(carContext, TripService.TIMED[it]) to Prefs.best(carContext, TripService.TIMED[it + 1]) })
+        data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
         if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.DRIVE, -1) }
     }
@@ -163,7 +163,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         val psi = ArrayList<Pair<Long, List<Double>>>(); val ends = ArrayList<Sample>(); var sag: Double? = null
         for (t in trips.take(25)) runCatching {
             val all = TripStore.rawSamples(carContext, t.id)
-            all.firstOrNull { !it.psi.isNaN() }?.let { psi += t.start to it.tp }
+            startPsi(all)?.let { psi += t.start to it }
             all.filter { !it.lat.isNaN() }.let { if (it.isNotEmpty()) { ends += it.first(); ends += it.last() } }
             if (sag == null) sag = CarFacts.sagMv(all)
         }

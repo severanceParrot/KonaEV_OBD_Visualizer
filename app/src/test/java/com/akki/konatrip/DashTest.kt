@@ -30,7 +30,7 @@ class UnitsTest {
 
 class DashTest {
     @Test fun defaultsAreTheOriginalLayouts() {
-        assertEquals(listOf("outside", "cabin", "batt", "coolant"), Dash.decodePhone(null))
+        assertEquals(listOf("soh", "odo", "outside", "cabin"), Dash.decodePhone(null))
         assertEquals(listOf("p.car", "p.trip", "p.range", "p.tyres"), Dash.decodeCar(null).map { it.builtin })
         assertEquals(Dash.PHONE_DEFAULT, Dash.decodePhone("nonsense,also"))
     }

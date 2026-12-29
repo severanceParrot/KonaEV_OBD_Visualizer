@@ -8,14 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -52,10 +49,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// What a trip's energy went on and what the weather, the tyres and the speed did to it: for one trip, and across all of them.
-
-/** Same colour for a use of energy in every chart. */
-fun useColor(name: String) = when (name) { ROLLING -> Soft; AIR -> Blue; CLIMATE -> Violet; HILLS -> Green; else -> Amber }
+// What the weather, the tyres and the speed did to a trip, and across all of them. Measured figures only.
 
 /** Every trip with its cached conditions; null while they are being read. */
 @Composable
@@ -67,26 +61,39 @@ fun rememberStats(key: Any?): List<Pair<TripSummary, TripStats>>? {
     return v
 }
 
-/** One finding: what it is, the figure, how it was got, and a line about it. */
+/** One finding: what it is, the figure, and a line about it. */
 @Composable
-private fun Finding(name: String, value: String, measured: Boolean, text: String, color: Color = Ink) = Column {
-    Row(verticalAlignment = Alignment.CenterVertically) { Text(name, color = Soft, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f)); Tag(measured) }
+private fun Finding(name: String, value: String, text: String, color: Color = Ink) = Column {
+    Text(name, color = Soft, fontSize = 15.sp, lineHeight = 20.sp)
     Text(value, color = color, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
     Text(text, color = Dim, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** One temperature through the trip: where it ended large, where it began, its range, and its shape, in the colour of how warm it was. */
 @Composable
-private fun Legend(names: List<Pair<String, Color>>) = FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    names.forEach { (n, c) -> Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(c)); Text(n, color = Soft, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp)) } }
+private fun TempCard(name: String, v: List<Double>, line: List<Double>, modifier: Modifier) {
+    val col = tempColor(v.average()); fun n(x: Double) = Units.deg(x)
+    Column(modifier.clip(RoundedCornerShape(24.dp)).background(lit(col, .3f))) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+            Text(name, color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(n(v.last()), color = Ink, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium)
+                if (n(v.first()) != n(v.last())) Text("from ${n(v.first())}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+            }
+            Text(if (n(v.min()) == n(v.max())) "Steady all trip" else "Low ${n(v.min())}, high ${n(v.max())}", color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Spark(line, col, Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp))
+    }
 }
 
-/** The energy as one bar cut by use. */
+/** Energy per distance as bars to compare, this trip's in colour. */
 @Composable
-private fun UseBar(uses: List<EnergyUse>) = Row(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(8.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-    val up = uses.filter { it.kwh > 0 }; val sum = up.sumOf { it.kwh }.coerceAtLeast(1e-6)
-    up.forEach { Box(Modifier.weight((it.kwh / sum).toFloat().coerceAtLeast(.01f)).height(24.dp).background(useColor(it.name))) }
+private fun Compare(rows: List<Pair<String, Double>>) {
+    val most = rows.maxOf { it.second }
+    rows.forEachIndexed { i, (n, v) -> Column {
+        Row { Text(n, color = if (i == 0) Ink else Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Text("${Units.ef(v)} ${Units.eU}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth((v / most).toFloat().coerceIn(.02f, 1f)).height(12.dp).clip(RoundedCornerShape(6.dp)).background(if (i == 0) consColor(v) else Color.White.copy(alpha = .22f)))
+    } }
 }
 
 private fun signed(v: Double, d: Int = 1) = (if (v < 0) "−" else "+") + f(abs(v), d)
@@ -97,88 +104,38 @@ private fun signed(v: Double, d: Int = 1) = (if (v < 0) "−" else "+") + f(abs(
 @Composable
 internal fun TripAnalysis(s: List<Sample>, ts: TripSeries, t: TripSummary, c: Float?, scrub: (Float) -> Unit) {
     val ctx = LocalContext.current
-    val uses = remember(s) { energyUses(s, t) }
     val mine = remember(s) { TripStats.of(t.id, s) }
     val others = rememberStats(t.id)?.filter { it.first.id != t.id && it.first.km >= 1 }
     val draw = remember(s) { standingDraw(s).let { (e, h) -> if (h >= 1.0 / 60) e / h else null } } // kW while stopped
-    fun kmOf(kwh: Double) = Units.df(abs(kwh) / t.per100 * 100)
 
-    Panel("Where the energy went") {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(f(t.kwh, 2), color = Ink, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-1).sp); Text(" kWh", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(bottom = 4.dp))
-            Spacer(Modifier.weight(1f)); Tag(true)
+    Panel("Energy") {
+        Row(verticalAlignment = Alignment.Bottom) { Text(f(t.kwh, 2), color = Ink, fontSize = 44.sp, lineHeight = 48.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium); Text(" kWh used", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+        Row {
+            Stat("Given back by braking", f(t.regenKwh, 2), "kWh", Modifier.weight(1f), Green)
+            Stat("Drawn while stopped", f(draw), if (draw == null) "" else "kW", Modifier.weight(1f))
         }
-        if (uses == null) Note("Splitting it needs GPS speed and at least 1 km.")
-        else {
-            UseBar(uses)
-            Row(verticalAlignment = Alignment.CenterVertically) { Text("Split by use, and the range each one cost", color = Soft, fontSize = 14.sp, modifier = Modifier.weight(1f)); Tag(false) }
-            uses.sortedByDescending { it.kwh }.forEach { u ->
-                // against your other trips, per 100 km so long and short drives compare
-                val km = others?.filter { !it.second.runCatching { get(u.name) }.getOrDefault(Double.NaN).isNaN() }.orEmpty()
-                val diff = if (km.size < 3) null else u.kwh / t.km * 100 - km.sumOf { it.second[u.name] } / km.sumOf { it.first.km } * 100
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(useColor(u.name)))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(if (u.kwh < 0) "Hills gave back" else u.name, color = Ink, fontSize = 15.sp, lineHeight = 20.sp)
-                        Text("${f(abs(u.kwh), 2)} kWh" + if (u.kwh > 0) ", ${(u.kwh / t.kwh * 100).roundToInt()}%" else "", color = Dim, fontSize = 13.sp, lineHeight = 16.sp)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(kmOf(u.kwh), color = Ink, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-                        if (diff != null) Text(if (abs(diff) < .2) "as usual" else "${signed(diff)} to usual", color = if (diff > .2) Amber else if (diff < -.2) Green else Dim, fontSize = 13.sp, lineHeight = 16.sp)
-                    }
-                }
-            }
-            Note("The car sends only the total. The split is worked out from your speed, the height you climbed and what it drew while stopped." +
-                if (others != null && others.size >= 3) " “To usual” is kWh/100 km against your other trips." else "")
-        }
-    }
-
-    val parts = remember(ts, draw) { ts.stretches(draw) }
-    if (parts.isNotEmpty()) Panel("Energy along the road") {
-        Row(verticalAlignment = Alignment.CenterVertically) { Text("kWh/100 km, stretch by stretch", color = Soft, fontSize = 14.sp, modifier = Modifier.weight(1f)); Tag(false) }
-        EnergyBars(ts.efficiencyBars(), Double.NaN, Units.d(ts.totalKm), c, scrub, parts)
-        Legend(USES.filter { it != CLIMATE || draw != null }.map { it to useColor(it) } + ("Measured total" to Ink))
-        Note("Below zero is energy coming back, from slowing down or rolling downhill. The white marks are measured.")
+        Note(if (draw == null) "What the car draws while stopped shows on trips with a minute or more at a standstill." else "With the wheels still, that draw is the climate, lights and electronics.")
     }
 
     // ---- Temperature ----
-    Section("Temperature", "Inside, outside and the battery, from start to finish")
-    val temps = remember(s) { listOf(Triple("Outside", Amber) { x: Sample -> x.outC }, Triple("Inside", Blue) { x: Sample -> x.inC }, Triple("Battery", Green) { x: Sample -> (x.battC + x.battMinC) / 2 }, Triple("Coolant", Violet) { x: Sample -> x.inletC }) }
-    Panel {
-        // in twos, so four lines and their values stay readable on a phone
-        temps.chunked(2).forEach { pair ->
-            val series = remember(ts) { pair.map { (n, col, get) -> Series(ts.binned { Units.t(get(it)) }, col, n) } }.filter { x -> x.v.count { !it.isNaN() } > 1 }
-            if (series.isNotEmpty()) TripChart(series, Units.tU, ts.xMax, ts.xUnit, c, scrub, height = 152.dp)
-        }
-        Row { listOf("", "Start", "Low", "Average", "High", "End").forEachIndexed { i, h -> Text(h, color = Dim, fontSize = 12.sp, modifier = Modifier.weight(if (i == 0) 1.4f else 1f)) } }
-        temps.forEach { (n, col, get) ->
-            val v = remember(s) { s.map(get).filter { !it.isNaN() } }; if (v.isEmpty()) return@forEach
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(n, color = col, fontSize = 14.sp, modifier = Modifier.weight(1.4f))
-                listOf(v.first(), v.min(), v.average(), v.max(), v.last()).forEach { Text(Units.deg(it), color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f)) }
-            }
-        }
+    Section("Temperature", "From start to finish")
+    val temps = remember(ts) { listOf(Triple("Outside", Amber) { x: Sample -> x.outC }, Triple("Cabin", Blue) { x: Sample -> x.inC }, Triple("Battery", Green) { x: Sample -> (x.battC + x.battMinC) / 2 }, Triple("Coolant", Violet) { x: Sample -> x.inletC })
+        .map { (n, col, get) -> Triple(n, s.map(get).filter { !it.isNaN() }, Series(ts.binned { Units.t(get(it)) }, col, n)) }.filter { it.second.isNotEmpty() } }
+    if (temps.isEmpty()) Panel { Note("The car didn't send temperatures on this trip.") }
+    temps.chunked(2).forEach { r -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { r.forEach { (n, v, x) -> TempCard(n, v, x.v, Modifier.weight(1f)) }; if (r.size == 1) Spacer(Modifier.weight(1f)) } }
+    val lines = temps.map { it.third }.filter { x -> x.name != "Coolant" && x.v.count { !it.isNaN() } > 1 } // coolant follows the battery
+    if (lines.isNotEmpty()) Panel("Side by side") {
+        TripChart(lines, Units.tU, ts.xMax, ts.xUnit, c, scrub, height = 200.dp)
+        val apart = remember(s) { s.map { it.outC - it.inC }.filter { !it.isNaN() } }
+        if (apart.isNotEmpty()) apart.average().let { a -> Note(if (abs(a) < 1) "The cabin stayed as warm as outside." else "The cabin was ${Units.dt(abs(a)).roundToInt()}° ${if (a > 0) "cooler" else "warmer"} than outside on average.") }
     }
-    val climate = uses?.firstOrNull { it.name == CLIMATE }?.kwh
-    val air = uses?.firstOrNull { it.name == AIR }?.kwh
     val near = others?.filter { abs(it.first.outdoorC - t.outdoorC) <= 4 }.orEmpty()
     val back = remember(s) { s.map { it.maxRegenKw }.filter { !it.isNaN() } }
-    Panel("What it did to your range") {
-        if (climate != null && draw != null) {
-            Finding("Heating or cooling the cabin", "${kmOf(climate)} of range", false,
-                "The car drew ${f(draw)} kW while stopped, measured. Kept up for the whole trip that is ${f(climate, 2)} kWh for the climate and electronics together.", Violet)
-        } else Note("What the climate used shows on trips with a minute or more at a standstill, where nothing else draws power.")
-        if (air != null && !t.outdoorC.isNaN()) {
-            // warm air is thinner: the drag estimate is for 20 °C
-            val e = air * (1 - 293 / (273 + t.outdoorC)); val less = e >= 0
-            Finding("Air at ${Units.deg(t.outdoorC)}", "${if (less) "+" else "−"}${kmOf(e)}", false, "${if (less) "Warmer air is thinner, so it took less to push through" else "Colder air is denser, so it took more to push through"} than at ${Units.deg(20.0)}.", if (less) Green else Amber)
-        }
-        if (near.sumOf { it.first.km } >= 20 && others!!.size > near.size) {
-            val a = allPer100(near.map { it.first }); val b = allPer100(others.map { it.first })
-            Finding("Your other drives near ${Units.deg(t.outdoorC)}", "${Units.ef(a)} ${Units.eU}", true, "Against ${Units.ef(b)} over all your drives. This trip used ${Units.ef(t.per100)}.")
-        }
-        if (back.isNotEmpty()) Finding("What the battery could take back", if (back.max() - back.min() < 1) "${f(back.average(), 0)} kW" else "${f(back.min(), 0)} to ${f(back.max(), 0)} kW", true, "Braking harder than this uses the brake pads. A cold or full battery takes less.")
+    val compare = near.sumOf { it.first.km } >= 20 && others!!.size > near.size && !t.per100.isNaN()
+    if (compare) Panel("Against drives in the same weather") {
+        Compare(listOf("This trip" to t.per100, "Your drives near ${Units.deg(t.outdoorC)}" to allPer100(near.map { it.first }), "All your drives" to allPer100(others!!.map { it.first })))
     }
+    if (back.isNotEmpty()) Panel { Finding("What the battery could take back", if (back.max() - back.min() < 1) "${f(back.average(), 0)} kW" else "${f(back.min(), 0)} to ${f(back.max(), 0)} kW", "Braking harder than this uses the brake pads. A cold or full battery takes less.") }
 
     // ---- Tyres ----
     Section("Tyres", "Pressure and temperature of each wheel")
@@ -193,21 +150,13 @@ internal fun TripAnalysis(s: List<Sample>, ts: TripSeries, t: TripSummary, c: Fl
                 Stat(n, if (v.isEmpty()) "–" else signed(Units.dt(v.last() - v.first()), 0), "°", Modifier.weight(1f)) } }
             Note("How much each tyre warmed up. One running much hotter than the rest is worth a look.")
         }
-        Panel("What they did to your range") {
-            Finding("Pressure, start to finish", "${f(Units.p(mine["psi"]), 1)} to ${f(Units.p(mine["psiEnd"]), 1)} ${Units.pU}", true, "Average of the four. Pressure climbs as the tyres warm up.")
-            val before = others?.filter { !it.second["psi"].isNaN() }.orEmpty()
-            val roll = uses?.firstOrNull { it.name == ROLLING }?.kwh
-            if (roll != null && before.size >= 3) {
-                val usual = before.sumOf { it.second["psi"] } / before.size; val e = pressureKwh(roll, mine["psi"], usual)
-                if (!e.isNaN()) Finding("Against your usual ${f(Units.p(usual), 1)} ${Units.pU}", if (abs(e) / t.per100 * 100 < .05) "No difference" else "${if (e > 0) "−" else "+"}${kmOf(e)}", false,
-                    "Softer tyres roll harder. Worked out from the general rule for car tyres, not measured on yours.", if (e > 0.005) Amber else Ink)
-            } else Note("The effect on range shows once three other trips have tyre readings to compare with.")
-        }
+        val before = others?.map { it.second["psi"] }?.filter { !it.isNaN() }.orEmpty()
+        Panel { Finding("Average pressure, start to finish", "${f(Units.p(mine["psi"]), 1)} to ${f(Units.p(mine["psiEnd"]), 1)} ${Units.pU}", "Pressure climbs as the tyres warm up." + if (before.size >= 3) " Your other trips averaged ${f(Units.p(before.average()), 1)}." else "") }
     }
 
     // ---- Speed ----
     Section("Speed", "What this trip used at each speed")
-    Panel { Tag(true)
+    Panel {
         val per = List(SPEED_BANDS.size) { if (mine.km[it] >= .2) mine.kwh[it] / mine.km[it] * 100 else Double.NaN }
         if (per.all { it.isNaN() }) Note("Needs GPS speed.") else {
             SpeedBars(per, mine.km, kwhLeft(100.0, s.firstOrNull { !it.soh.isNaN() }?.soh), faintUnder = .5)
@@ -249,21 +198,10 @@ fun RangeAnalysis(trips: List<TripSummary>, soh: Double?, open: (TripSummary) ->
             Text("on your ${x.high} drives (${f(x.show(g[2].first), 0)} ${x.unit()}) than on your ${x.low} (${f(x.show(g[0].first), 0)} ${x.unit()})", color = Soft, fontSize = 15.sp, lineHeight = 20.sp)
         }
         Scatter(dots.map { it.copy(x = x.show(it.x)) }, g?.map { x.show(it.first) to it.second }, "${x.name}, ${x.unit()}")
-        Row(verticalAlignment = Alignment.CenterVertically) { Text("${dots.size} drives, bigger dots are longer ones", color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f)); Tag(true) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Text("${dots.size} drives, bigger dots are longer ones", color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f)) }
         Note(if (g == null) "The comparison appears after six drives in clearly different conditions." else "The white line joins the averages of three equal groups of drives. Other things differ between them too, so read it as a pattern, not proof.")
     }
     if (all == null) return@Column
-
-    val split = all.filter { !it.second[CLIMATE].isNaN() } // only drives with a stop long enough to tell the climate apart
-    if (split.isNotEmpty()) Panel("Where your energy goes") {
-        val km = split.sumOf { it.first.km }
-        val uses = USES.map { u -> EnergyUse(u, split.sumOf { it.second[u] }) }
-        Row(verticalAlignment = Alignment.CenterVertically) { Text("kWh/100 km, from ${split.size} ${if (split.size == 1) "drive" else "drives"} with a minute or more stopped", color = Soft, fontSize = 14.sp, modifier = Modifier.weight(1f)); Tag(false) }
-        UseBar(uses)
-        uses.sortedByDescending { it.kwh }.forEach { u -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(useColor(u.name)))
-            Text(u.name, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 12.dp)); Text(f(u.kwh / km * 100), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium) } }
-    }
 
     SpeedEfficiency(trips, soh)
 

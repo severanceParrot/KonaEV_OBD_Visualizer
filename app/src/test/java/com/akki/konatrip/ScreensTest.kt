@@ -89,8 +89,8 @@ class ScreensTest {
         s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")) // not plugged in: the battery, no cable
         s.plugged = true; run(240); assert(s.frame.startsWith("cl"))
         s.page = Page.HOME; run(); assertEquals("plug00", s.frame)
-        assertEquals(1f, s.gone) // Live has no car
-        s.plugged = false
+        assertEquals(0f, s.gone)
+        s.plugged = false; s.page = Page.DRIVE; run(); assertEquals(1f, s.gone) // the readings have the page while driving
         s.page = Page.TRIPS; run(); assertEquals(1f, s.gone)
     }
 
@@ -119,15 +119,17 @@ class ScreensTest {
 
     @Test fun setup() = page("setup", Page.SETUP) { SetupScreen() }
 
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h1300dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h2100dp-xxhdpi")
     fun charging() {
         val now = System.currentTimeMillis(); val h = 3_600_000L; val d = 24 * h
         val s = listOf(
             ChargeSession(now - 9 * h, now - 30 * 60_000, 34.0, 90.0, 21.9, null, false),
             ChargeSession(now - 2 * d - 3 * h, now - 2 * d - 2 * h, 41.0, 79.0, 15.1, 38.0, true, price = 380.0, place = "Tata Power, Indiranagar"),
             ChargeSession(now - 4 * d - 10 * h, now - 4 * d - 2 * h, 22.0, 100.0, 31.5, 7.2, true),
+            ChargeSession(now - 64 * d, now - 64 * d + h, 30.0, 80.0, 19.8, 41.0, true, price = 420.0), ChargeSession(now - 35 * d, now - 35 * d + 5 * h, 30.0, 95.0, 25.8, 7.1, true),
             ChargeSession(now - 7 * d - 9 * h, now - 7 * d - h, 48.0, 95.0, 18.6, null, false),
         )
+        val months = byMonth(s, now); assert(months.size in 3..4); assertEquals(s.sumOf { it.kwh }, months.sumOf { it.second }, 1e-6)
         page("charging", Page.CHARGE) { ChargingScreen(s, 13.5) }
         page("charging_live", Page.CHARGE, plugged = true) { ChargingScreen(listOf(ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)) + s.drop(1), 12.2, charging = true, kw = 7.0, battC = 29) }
         page("charging_fast", Page.CHARGE, plugged = true, dc = true) { ChargingScreen(listOf(ChargeSession(now - 14 * 60_000, now, 41.0, 62.4, 8.2, 38.0, true)) + s.drop(1), 12.2, charging = true, kw = 36.0, battC = 34) }
@@ -203,7 +205,7 @@ class ScreensTest {
         shot("trip_analysis") { TripDetail(TripStore.list(ctx).first { it.id == id }, startTab = 1) {} } }
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-xxhdpi")
-    fun app() { maintenanceData(); TABS.forEach { shot("app_${it.name.lowercase()}") { App(it, still = true) } }; shot("app_settings") { App(Page.SETUP, still = true) }; shot("app_tyres") { App(Page.TYRES, still = true) } }
+    fun app() { maintenanceData(); TABS.forEach { shot("app_${it.name.lowercase()}") { App(it, still = true) } }; shot("app_settings") { App(Page.SETUP, still = true) }; shot("app_tyres") { App(Page.TYRES, still = true) }; shot("app_care") { App(Page.CARE, still = true) } }
 
     private fun withTrip(): android.content.Context {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()

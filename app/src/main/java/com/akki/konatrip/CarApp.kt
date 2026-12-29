@@ -285,12 +285,12 @@ class Insights(val snap: Snap, private val aux: Double?) {
 
         /** "All tyres OK", or the tyre that is low or well below the others. */
         fun tyreRow(t: List<Pair<Double, Int>>?): CarRow {
-            if (t == null || t.size < 4) return CarRow("––", "Tyre pressures not read yet")
+            if (t == null || t.size < 4 || t.all { it.first.isNaN() }) return CarRow("––", "Tyre pressures not read yet")
             val all = t.joinToString(" ") { Units.pf(it.first) } + " ${Units.pU}"
-            val i = t.indices.minBy { t[it].first }
-            val others = t.filterIndexed { j, _ -> j != i }.map { it.first }.average()
+            val i = t.indices.filter { !t[it].first.isNaN() }.minBy { t[it].first }
+            val others = t.filterIndexed { j, _ -> j != i }.map { it.first }.filter { !it.isNaN() }.average()
             val gap = others - t[i].first
-            return if (t[i].first >= LOW_PSI && gap < 3) CarRow("All tyres OK", "$all · front left, right, rear left, right")
+            return if (t[i].first >= LOW_PSI && !(gap >= 3)) CarRow(if (t.any { it.first.isNaN() }) "Waiting for a tyre reading" else "All tyres OK", "$all · front left, right, rear left, right")
             else CarRow("${WHEELS[i]} ${Units.pf(t[i].first)} ${Units.pU}", "${Units.pf(gap)} below the others · $all")
         }
     }

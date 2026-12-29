@@ -130,11 +130,6 @@ fun Section(title: String, sub: String? = null) = Column(Modifier.padding(start 
     if (sub != null) Text(sub, color = Soft, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
 }
 
-/** Whether a figure was read from the car or worked out by the app. */
-@Composable
-fun Tag(measured: Boolean) = Text(if (measured) "Measured" else "Estimate", color = if (measured) Green else Yellow, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
-    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background((if (measured) Green else Yellow).copy(alpha = .12f)).padding(horizontal = 8.dp, vertical = 4.dp))
-
 /** Small figures in columns of three: name, value, unit. */
 @Composable
 fun Cells(items: List<Triple<String, String, String>>) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -175,16 +170,19 @@ fun Ico(path: String, tint: Color = Ink, size: Dp = 24.dp, label: String? = null
 }
 
 object Icons24 {
+    const val HOME = "M3.5 11L12 4l8.5 7M5.5 9.5V20h13V9.5M10 20v-6h4v6"
     const val TYRE = "M12 3a9 9 0 1 0 .01 0M12 8a4 4 0 1 0 .01 0M12 3v5M12 16v5M3 12h5M16 12h5"
     const val TOOL = "M14.5 6.5a4.5 4.5 0 0 1 5.8 -1.3l-3 3 .8 2 2 .8 3 -3M14.5 6.5a4.5 4.5 0 0 0 -.3 5L4.5 18.2a2 2 0 0 0 2.8 2.8l7 -9.5"
     const val RUPEE = "M7 4h10M7 8.5h10M7 4c8 0 8 9 0 9l7 7"
     const val CELL = "M3 8.5h15.5v8H3zM21.5 11v3M6.5 11.5v2M10.5 11.5v2"
     const val ROUTE = "M6.5 19.5a2 2 0 1 0 0 -.1M17.5 5.5a2 2 0 1 0 0 -.1M8.5 19.5H15a3.5 3.5 0 0 0 0 -7H9a3.5 3.5 0 0 1 0 -7h6.5"
+    const val TEMP = "M9.5 13.5V5.5a2.5 2.5 0 0 1 5 0v8a4.5 4.5 0 1 1 -5 0M12 9v7"
     const val BOLT = "M13 2.5L5.5 13.5H11l-1 8 7.5 -11H12z"
-    const val DRIVE = "M4 16a8.5 8.5 0 1 1 16 0M12 14l4 -5"
     const val WARN = "M12 4L2.5 20h19zM12 10v4M12 17v.1"
     const val PLUG = "M7 4h10l2 7v6H5v-6zM9 17v3M15 17v3M9 8h6"
     const val GO = "M9 5l7 7 -7 7"
+    const val DOWN = "M5 9l7 7 7 -7"
+    const val UP = "M5 15l7 -7 7 7"
     const val BACK = "M15 5l-7 7 7 7"
     const val PLUS = "M12 5v14M5 12h14"
     const val GEAR = "M12 9a3 3 0 1 0 .01 0M12 5.4a6.6 6.6 0 1 0 .01 0M12 2.4v3M12 18.6v3M2.4 12h3M18.6 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"

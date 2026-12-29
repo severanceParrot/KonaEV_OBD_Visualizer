@@ -159,14 +159,14 @@ val SPEED_BANDS = listOf(0, 20, 40, 60, 80, 100)
  */
 class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: DoubleArray, val kwh: DoubleArray, private val more: DoubleArray) {
     operator fun get(name: String) = more[MORE.indexOf(name)]
-    fun line() = "v2,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
+    fun line() = "v3,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
 
     companion object {
         val MORE = listOf("psi", "psiEnd", "tyreC", "inC", "battC") + USES
 
         fun parse(l: String): TripStats? {
             val n = SPEED_BANDS.size
-            val v = l.trim().split(','); if (v.firstOrNull() != "v2" || v.size != 4 + 2 * n + MORE.size) return null
+            val v = l.trim().split(','); if (v.firstOrNull() != "v3" || v.size != 4 + 2 * n + MORE.size) return null
             fun some(from: Int, k: Int) = DoubleArray(k) { v[from + it].toDouble() }
             return TripStats(v[1].toLong(), v[2].toDouble(), v[3].toDouble(), some(4, n), some(4 + n, n), some(4 + 2 * n, MORE.size))
         }
@@ -185,7 +185,7 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
             val uses = energyUses(s, summarize(id, s)).orEmpty().associate { it.name to it.kwh }
             return TripStats(id, end?.let { (it.cellMax - it.cellMin) * 1000 } ?: Double.NaN,
                 s.firstOrNull { !it.auxV.isNaN() }?.auxV ?: Double.NaN, km, kwh,
-                (listOf(s.firstOrNull { !it.psi.isNaN() }?.psi ?: Double.NaN, s.lastOrNull { !it.psi.isNaN() }?.psi ?: Double.NaN,
+                (listOf(startPsi(s)?.average() ?: Double.NaN, s.lastOrNull { !it.psi.isNaN() }?.psi ?: Double.NaN,
                     mean { it.tt.average() }, mean { it.inC }, mean { it.battC }) + USES.map { uses[it] ?: Double.NaN }).toDoubleArray())
         }
 
@@ -199,6 +199,9 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
 
 /** Average pressure of the four tyres, psi. */
 val Sample.psi get() = tp.average()
+
+/** The four pressures a drive began with: 2 minutes in, as until then the car may still send the last drive's, or not all four. */
+fun startPsi(s: List<Sample>) = s.filter { !it.psi.isNaN() }.let { l -> l.firstOrNull { it.t - s.first().t >= 120_000 } ?: l.lastOrNull() }?.tp
 
 /** The 12 V battery's own voltage. Above this the car is already charging it, so the reading says nothing about its health. */
 const val AUX_CHARGING_V = 13.0
@@ -283,13 +286,14 @@ fun TyresScreen(car: CarData, savedAt: Long) = Screen(hero = 0) {
     Box(Modifier.fillMaxWidth().height(376.dp)) {
         t?.forEachIndexed { i, (psi, c) ->
             Column(Modifier.align(if (i % 2 == 0) Alignment.TopStart else Alignment.TopEnd).padding(top = if (i < 2) 102.dp else 240.dp), horizontalAlignment = if (i % 2 == 0) Alignment.Start else Alignment.End) {
-                Text(Units.pf(psi), color = if (psi < LOW_PSI) Amber else Ink, fontSize = 34.sp, lineHeight = 36.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold)
-                Text(if (psi < LOW_PSI) "Low, ${Units.deg(c.toDouble())}" else Units.deg(c.toDouble()), color = Soft, fontSize = 14.sp)
+                val none = psi.isNaN()
+                Text(if (none) "Waiting" else Units.pf(psi), color = if (none) Dim else if (psi < LOW_PSI) Amber else Ink, fontSize = if (none) 22.sp else 34.sp, lineHeight = 36.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.SemiBold)
+                Text(if (none) "Not sent yet" else if (psi < LOW_PSI) "Low, ${Units.deg(c.toDouble())}" else Units.deg(c.toDouble()), color = Soft, fontSize = 14.sp)
             }
         }
     }
     val low = t?.indices?.filter { t[it].first < LOW_PSI }.orEmpty()
-    Lead(when { t == null -> "Pressures not read yet."; low.isEmpty() -> "All four are fine."; low.size == 1 -> "${WHEELS[low[0]]} is low."; else -> "${low.size} tyres are low." },
+    Lead(when { t == null || t.all { it.first.isNaN() } -> "Pressures not read yet."; low.isEmpty() -> t.count { !it.first.isNaN() }.let { if (it == 4) "All four are fine." else "$it of 4 read, all fine." }; low.size == 1 -> "${WHEELS[low[0]]} is low."; else -> "${low.size} tyres are low." },
         if (t == null) "They appear about 30 seconds after connecting." else "In ${Units.pU}, read ${agoFmt(savedAt)}. The right pressure is on the driver's door frame.")
     val from = now - 90 * 86_400_000L
     val pts = rememberStats(Unit)?.filter { it.first.start >= from && !it.second["psi"].isNaN() }?.sortedBy { it.first.start }?.map { it.first.start to Units.p(it.second["psi"]) }.orEmpty()
@@ -314,7 +318,7 @@ fun CareScreen(car: CarData, startOpen: Long? = null, startEdit: LogEntry? = nul
     editing?.let { e -> CoversStage(); LogEditor(e, log, { editing = null }) { deleted -> edits++; editing = null; if (deleted) openId = null }; return }
     androidx.activity.compose.BackHandler(openId != null) { openId = null }
     log.firstOrNull { it.id == openId }?.let { e -> CoversStage(); ServiceVisit(e, { openId = null }) { editing = e }; return }
-    Screen(hero = 336, title = "Maintenance") {
+    Screen(hero = 336) {
         val due = Logbook.reminders(log).sortedByDescending { it.used(odo, now) }
         val soon = due.filter { it.soon(odo, now) }
         Lead(when { log.isEmpty() -> "Nothing logged yet."; soon.isNotEmpty() -> "${soon[0].name} is ${soon[0].leftText(odo, now).let { if (it == "due now") it else "due $it" }}."; due.isEmpty() -> "No reminders set."; else -> "Nothing due. ${due[0].name} is next." },

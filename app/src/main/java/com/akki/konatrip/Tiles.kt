@@ -172,9 +172,9 @@ private fun Insights.tyreTiles(): List<Tile> {
     val t = car.tyres
     val tyres = if (t == null || t.size < 4) listOf(Tile(Glyph("tyres"), "––", "Tyres not read yet"))
     else t.mapIndexed { i, (psi, c) ->
-        val others = t.filterIndexed { j, _ -> j != i }.map { it.first }.average()
+        val others = t.filterIndexed { j, _ -> j != i }.map { it.first }.filter { !it.isNaN() }.average()
         val low = psi < Insights.LOW_PSI || others - psi >= 3
-        Tile(Glyph("tyres", wheel = i, alert = low), "${Units.pf(psi)} ${Units.pU}", "${WHEEL[i]} · " + if (low) "low" else Units.deg(c.toDouble()))
+        Tile(Glyph("tyres", wheel = i, alert = low), if (psi.isNaN()) "––" else "${Units.pf(psi)} ${Units.pU}", "${WHEEL[i]} · " + if (psi.isNaN()) "waiting" else if (low) "low" else Units.deg(c.toDouble()))
     }
     val hi = car.battMaxC
     val mv = if (car.cellMaxV != null && car.cellMinV != null) (car.cellMaxV - car.cellMinV) * 1000 else null

@@ -61,7 +61,7 @@ object Widgets {
     private val TYRES = listOf("Front left", "Front right", "Rear left", "Rear right")
     private fun tyre(i: Int) = Widget("tyre$i", "Tyre ${TYRES[i].lowercase()}", "Tyres") { s ->
         val t = s.car.tyres?.getOrNull(i)
-        Reading(Units.pf(t?.first), Units.pU, t?.let { "${Units.deg(it.second.toDouble())} · ${TYRES[i].lowercase()}" }, t != null && t.first < 30)
+        Reading(if (t?.first?.isNaN() == true) "––" else Units.pf(t?.first), Units.pU, t?.takeIf { !it.first.isNaN() }?.let { "${Units.deg(it.second.toDouble())} · ${TYRES[i].lowercase()}" }, t != null && t.first < 30)
     }
 
     /** The same figures for each stretch: ids "cur.km", "last.km", "full.km" and so on. */
@@ -195,7 +195,7 @@ object Dash {
     fun sides(tokens: List<String>) = rows(tokens).flatMap { l -> listOfNotNull(l.left?.to("l"), l.right?.to("r"), l.full?.to("w")) }.toMap()
 
     /** Your own readings, pinned on Live. */
-    val PHONE_DEFAULT = listOf("outside", "cabin", "batt", "coolant")
+    val PHONE_DEFAULT = listOf("soh", "odo", "outside", "cabin")
     val BUILTIN = linkedMapOf("p.car" to "Car", "p.trip" to "Current trip", "p.range" to "Range since full charge", "p.tyres" to "Tyres and temperatures")
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */

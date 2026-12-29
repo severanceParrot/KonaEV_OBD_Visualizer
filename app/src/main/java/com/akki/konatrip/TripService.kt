@@ -33,10 +33,6 @@ data class LiveState(
 class TripService : Service() {
     companion object {
         val live = MutableStateFlow(LiveState())
-        /** The last launches and stops since the app started watching, newest last. */
-        @Volatile var moves: List<Move> = emptyList(); private set
-        /** 0 to these are timed: 50 and 100 km/h, 30 and 60 mph. */
-        val TIMED = listOf(50.0, 100.0, 30 * Units.MI, 60 * Units.MI)
         fun start(c: Context) { c.startForegroundService(Intent(c, TripService::class.java)) }
         fun stop(c: Context) { c.stopService(Intent(c, TripService::class.java)) }
     }
@@ -113,8 +109,7 @@ class TripService : Service() {
         var n = 0
         val raws = linkedMapOf<String, String>()
         fun status(s: String) { live.value = live.value.copy(running = true, status = s, recording = trip != null) }
-        var slowAt = 0L; var sampleAt = 0L; var fixAt = 0L
-        val catcher = MoveCatcher { m -> moves = (moves + m).takeLast(60); if (m.launch) TIMED.forEach { v -> m.to(v)?.let { Prefs.keepBest(this, v, it) } } }
+        var slowAt = 0L; var sampleAt = 0L
         var lastMove = 0L
         var parked = false // trip closed because the car stood still; wait for it to move before a new one
         var prevSample: Sample? = null
@@ -153,8 +148,6 @@ class TripService : Service() {
                             lastOk = now
                             val l = loc?.takeIf { now - it.time < 5000 && it.accuracy < 30 }
                             val kmh = l?.takeIf { it.hasSpeed() }?.speed?.times(3.6)?.toDouble()
-                            catcher.add(now, n(car.powerKw), car.rpm, kmh?.takeIf { l.time != fixAt }, kmh)
-                            l?.let { fixAt = it.time }
                             // The trip log keeps its three or four rows a second, however fast the car answers
                             if (now - sampleAt < 250) { live.value = live.value.copy(car = car); continue }
                             sampleAt = now
@@ -168,7 +161,7 @@ class TripService : Service() {
                                 n(car.cellMinV ?: cells.minOrNull()), n(car.cellMaxV ?: cells.maxOrNull()),
                                 n(car.inletC), n(car.auxV), n(car.socBms), n(car.maxRegenKw), n(car.maxPowerKw),
                                 n(car.indoorC), n(car.odoKm),
-                                car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
+                                car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { if (it.first.isNaN()) Double.NaN else it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
                             )
                             val moved = moving(sample, prevSample)
                             prevSample = sample

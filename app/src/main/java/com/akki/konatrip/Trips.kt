@@ -42,7 +42,7 @@ data class Sample(
             return Sample(v[0].toLong(), d("lat"), d("lon"), d("alt"), d("kmh"), d("soc"), d("kw"), d("battC"), d("ced"), d("cec"),
                 d("outC"), d("volt"), d("amp"), d("battMinC"), d("cellMin"), d("cellMax"), d("inletC"), d("auxV"), d("socBms"),
                 d("maxRegenKw"), d("maxPowerKw"), d("inC"), d("odo"),
-                listOf("tpFL", "tpFR", "tpRL", "tpRR").map(::d), listOf("ttFL", "ttFR", "ttRL", "ttRR").map(::d), d("soh"))
+                listOf("tpFL", "tpFR", "tpRL", "tpRR").map { psiOf(d(it)) }, listOf("ttFL", "ttFR", "ttRL", "ttRR").map(::d), d("soh"))
         }
     }
 }
@@ -316,9 +316,6 @@ object Prefs {
     fun chargeAlert(c: Context) = p(c).getInt("chargeAlert", 80)
     fun setChargeAlert(c: Context, v: Int) = p(c).edit().putInt("chargeAlert", v).apply()
     /** Which Android Auto page was showing last (0-3). */
-    /** Quickest seconds from standing to [kmh], or null. */
-    fun best(c: Context, kmh: Double) = p(c).getFloat("best${kmh.toInt()}", 0f).toDouble().takeIf { it > 0 }
-    fun keepBest(c: Context, kmh: Double, s: Double) { if (s < (best(c, kmh) ?: 999.0)) p(c).edit().putFloat("best${kmh.toInt()}", s.toFloat()).apply() }
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
 }

@@ -60,18 +60,18 @@ import kotlin.math.sqrt
  * and place for the car: [top] is where its picture starts, [seq] the camera move from home, null = the car leaves.
  */
 enum class Page(val title: String, val tint: Color, val glow: Float, val top: Float = 38f, val seq: String? = null) {
-    HOME("Live", Color(0xFF9FB6D4), .20f),
+    HOME("Home", Color(0xFF9FB6D4), .20f),
     TRIPS("Trips", Blue, .28f),
     HEALTH("Health", Green, .28f, 8f, "battery"),
+    CHARGE("Charging", Green, .34f, 8f, "charge"),
     CARE("Maintenance", Amber, .27f, 8f, "service"),
-    /** What Live shows while you drive. */
-    DRIVE("Live", Blue, .30f),
-    CHARGE("Charging", Green, .34f, -18f, "charge"),
+    /** What Home shows while you drive. */
+    DRIVE("Driving", Blue, .30f),
     TYRES("Tyres", Amber, .27f, 10f, "tyres"),
     SETUP("Settings", Color(0xFF9FB6D4), .14f),
     DESIGNER("Dashboards", Color(0xFF9FB6D4), .10f),
 }
-val TABS = listOf(Page.HOME, Page.TRIPS, Page.HEALTH, Page.CARE)
+val TABS = listOf(Page.HOME, Page.TRIPS, Page.HEALTH, Page.CHARGE)
 
 /** The light a page is shown in; panels pick up a little of it. */
 val LocalTint = compositionLocalOf { Page.HOME.tint }
@@ -102,7 +102,7 @@ class Stage(private val still: Boolean) {
     private var seq = "charge"; private var pos = 0f; private var v = 0f; private var vy = 0f; private var loop = 0f
 
     private fun want() = if (covered) null else if (page == Page.CHARGE && !plugged) "battery" else page.seq
-    private fun away() = covered || page == Page.HOME || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.DESIGNER
+    private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.DESIGNER
     private val outOfSight get() = scroll > 260
     fun inputs() = listOf(page, plugged, dc, covered, outOfSight)
 

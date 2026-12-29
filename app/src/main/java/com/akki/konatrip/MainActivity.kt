@@ -97,13 +97,14 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Four tabs with the car (see [Stage]) moving in one shot behind them, and settings at the top right of each. A page
- * opened from a tab goes back to that tab; back on a tab goes to Live.
+ * opened from a tab goes back to that tab, Maintenance to the settings it is in; back on a tab goes Home.
  */
 @Composable
 fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current)) {
     val ctx = LocalContext.current
     var page by rememberSaveable { mutableStateOf(start) }
     var tab by rememberSaveable { mutableStateOf(start.takeIf { it in TABS } ?: Page.HOME) }
+    var back by rememberSaveable { mutableStateOf(tab) }
     var open by remember { mutableStateOf<TripSummary?>(null) }
     val live by TripService.live.collectAsState()
     // Live values when connected; anything missing falls back to the last value the car reported
@@ -114,8 +115,8 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
     LaunchedEffect(live) { val now = System.currentTimeMillis(); if (live.car.powerKw != null) past += now to live; past.removeAll { it.first < now - PAST } }
     val stage = remember { Stage(still).also { it.page = start } }
     val kept = rememberSaveableStateHolder()
-    fun go(to: Page) { if (to in TABS) tab = to else kept.removeState(to); stage.scroll = 0f; page = to }
-    BackHandler(page != Page.HOME) { go(if (page == tab) Page.HOME else tab) }
+    fun go(to: Page) { back = if (to == Page.CARE && page == Page.SETUP) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
+    BackHandler(page != Page.HOME) { go(back) }
     BackHandler(open != null) { open = null }
     // Ask again on launch if location was turned off (or "all the time" is missing once a car is chosen)
     val askLocation = rememberLocationAsk()
@@ -124,7 +125,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
         if (!asked) { asked = true
             if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) || (AutoStart.car(ctx) != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION))) askLocation() }
     }
-    val shown = if (page == Page.HOME && live.recording) Page.DRIVE else page // Live turns into the drive when you set off
+    val shown = if (page == Page.HOME && live.recording) Page.DRIVE else page // Home turns into the drive when you set off
     stage.page = shown; stage.plugged = live.charge != null; stage.dc = live.charge?.dc == true
     if (still) stage.step(0f)
     else LaunchedEffect(stage) { stage.run() }
@@ -145,7 +146,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                 else kept.SaveableStateProvider(target) {
                     CompositionLocalProvider(LocalTint provides (target as Page).tint) {
                         when (target) {
-                            Page.HOME -> HomeScreen(live, car, savedAt, past, { open = it }, ::go)
+                            Page.HOME -> HomeScreen(live, car, savedAt, { open = it }, ::go)
                             Page.TRIPS -> TripsScreen(live) { open = it }
                             Page.DRIVE -> DriveScreen(live, car, past)
                             Page.CHARGE -> { var edits by remember { mutableIntStateOf(0) }
@@ -156,7 +157,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                             Page.HEALTH -> HealthScreen(live, car, savedAt, ::go)
                             Page.TYRES -> TyresScreen(car, savedAt)
                             Page.CARE -> CareScreen(car)
-                            Page.SETUP -> SetupScreen { go(Page.DESIGNER) }
+                            Page.SETUP -> SetupScreen(::go)
                             Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(tab) }) }
                         }
                     }
@@ -164,7 +165,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             }
             if (open == null && !stage.covered && shown != Page.DESIGNER) {
                 val top = shown in TABS || shown == Page.DRIVE
-                TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(tab) }), settings = if (top) ({ go(Page.SETUP) }) else null)
+                TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
                 if (shown == Page.SETUP) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
                 else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
@@ -184,7 +185,7 @@ private fun TopBar(stage: Stage, inset: Dp, back: (() -> Unit)?, settings: (() -
     }
 }
 
-private val TAB_ICONS = listOf(Icons24.DRIVE, Icons24.ROUTE, Icons24.PULSE, Icons24.TOOL)
+private val TAB_ICONS = listOf(Icons24.HOME, Icons24.ROUTE, Icons24.PULSE, Icons24.BOLT)
 
 @Composable
 private fun TabBar(tab: Page, inset: Dp, modifier: Modifier, go: (Page) -> Unit) = Box(
@@ -245,8 +246,13 @@ fun rememberLocationAsk(): () -> Unit {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-fun SetupScreen(design: () -> Unit = {}) = Screen {
+fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ico(Icons24.TOOL, Amber, 28.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Maintenance", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
+        Ico(Icons24.GO, Soft, 20.dp)
+    }
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var dongle by remember { mutableStateOf(Prefs.dongle(ctx)) }
@@ -296,8 +302,8 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         }
     }
     Panel("Dashboards") {
-        Note("Choose the readings pinned on Live and on each Android Auto page, with a live preview.")
-        OutlinedButton(onClick = design) { Text("Customise dashboards") }
+        Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
+        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
     }
     UnitsPanel()
     Panel("Electricity price") {

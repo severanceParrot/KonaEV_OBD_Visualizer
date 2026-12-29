@@ -19,7 +19,7 @@ data class CarData(
     val auxV: Double? = null, val cecKwh: Double? = null, val cedKwh: Double? = null, val opHours: Double? = null,
     val odoKm: Int? = null, val indoorC: Double? = null, val outdoorC: Double? = null,
     val rpm: Int? = null, // drive motor
-    val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR
+    val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR; psi is NaN for a wheel not read yet
 ) {
     val powerKw get() = if (voltage != null && current != null) voltage * current / 1000 else null
 
@@ -29,9 +29,15 @@ data class CarData(
         maxRegenKw ?: o.maxRegenKw, maxPowerKw ?: o.maxPowerKw, battMinC ?: o.battMinC, battMaxC ?: o.battMaxC,
         moduleTemps.ifEmpty { o.moduleTemps }, inletC ?: o.inletC, cellMaxV ?: o.cellMaxV, cellMinV ?: o.cellMinV,
         cells.mapIndexed { i, v -> v ?: o.cells.getOrNull(i) }, auxV ?: o.auxV, cecKwh ?: o.cecKwh, cedKwh ?: o.cedKwh,
-        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, tyres ?: o.tyres,
+        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, wheels(tyres, o.tyres),
     )
 }
+
+/** A pressure as sent: under 5 psi is a sensor that hasn't reported, not a tyre. */
+fun psiOf(v: Double) = if (v < 5) Double.NaN else v
+/** Wheel by wheel, the reading from [new], or from [old] where that wheel has none. */
+fun wheels(new: List<Pair<Double, Int>>?, old: List<Pair<Double, Int>>?) =
+    if (new == null) old else new.mapIndexed { i, t -> if (t.first.isNaN()) old?.getOrNull(i) ?: t else t }
 
 data class Req(val hdr: String, val pid: String)
 
@@ -97,7 +103,8 @@ object Kona {
             "220100" -> d.copy(indoorC = u(5) / 2.0 - 40, outdoorC = u(6) / 2.0 - 40)
             "22B002" -> d.copy(odoKm = (u(6) shl 16) or u16(7))
             // 4 bytes per wheel (pressure ×0.2 psi, temp −50 °C, 2 unused), sent in the order FL, FR, RR, RL
-            "22C00B" -> d.copy(tyres = listOf(4, 8, 16, 12).map { u(it) * 0.2 to u(it + 1) - 50 })
+            // A wheel whose sensor hasn't reported yet reads 0 (or FF): NaN until it does, or what it read earlier in this session.
+            "22C00B" -> d.copy(tyres = wheels(listOf(4, 8, 16, 12).map { (if (u(it) == 0xFF) Double.NaN else psiOf(u(it) * 0.2)) to u(it + 1) - 50 }, d.tyres))
             else -> d
         }
     }

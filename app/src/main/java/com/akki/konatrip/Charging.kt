@@ -82,7 +82,8 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
     val now = sessions.firstOrNull().takeIf { charging }
     val list = rememberLazyListState()
     ScrollsCar(list)
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(if (now != null) 304 else 286), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(8), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(key = "title") { Header("Charging"); Spacer(Modifier.height(if (now != null) 276.dp else 244.dp)) }
         if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC) { open = now } }
         item {
             if (now == null) Lead(sessions.firstOrNull()?.let { "Last charged to ${it.socTo.roundToInt()}%, ${dayLabel(it.end).replaceFirstChar(Char::lowercase)}." } ?: "No charges yet.", if (month.isEmpty()) "Every charge is logged here" else
@@ -105,11 +106,23 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
         val last = done.firstOrNull()
         if (last == null) { if (now == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } } }
         else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) { editing = last } } }
+        val months = byMonth(sessions)
+        if (months.size > 1) item { Panel("Charged each month") {
+            Bars(months.map { it.second }, months.map { it.first }, 96.dp) { ChargeGreen }
+            Note("${f(months.last().second, 0)} kWh this month, ${f(months[months.size - 2].second, 0)} the month before.")
+        } }
         if (done.size > 1) {
             item { Text("Earlier", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
             items(done.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it) { editing = it } } }
         }
     }
+}
+
+/** kWh charged in each month since the first charge, the last six, oldest first; a month without a charge is 0. */
+internal fun byMonth(s: List<ChargeSession>, now: Long = System.currentTimeMillis()): List<Pair<String, Double>> {
+    fun key(t: Long) = java.util.Calendar.getInstance().run { timeInMillis = t; get(java.util.Calendar.YEAR) * 12 + get(java.util.Calendar.MONTH) }
+    val first = s.minOfOrNull { key(it.end) } ?: return emptyList(); val sum = s.groupBy { key(it.end) }
+    return (maxOf(first, key(now) - 5)..key(now)).map { k -> java.text.DateFormatSymbols.getInstance().shortMonths[k % 12] to (sum[k]?.sumOf { it.kwh } ?: 0.0) }
 }
 
 @Composable
@@ -128,6 +141,9 @@ private fun LastCharge(s: ChargeSession, per100: Double, cost: () -> Unit) = Pan
         Stat(if (s.dc) "Peak" else "Speed", s.peakKw?.let { f(it, 1) } ?: "–", "kW", Modifier.weight(1f))
     }
     CostChip(s, cost)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rd = remember(s.start, s.end) { ChargeLog.readings(ctx, s) }
+    if (rd.size >= 2) ChargeCurve(rd.map { it.soc }, rd.map { it.kw }, rd.map { it.tMin }, rd.map { it.tMax }, s.tint, 240.dp)
     Note(if (s.live) "${kindLabel(s)} · ${hm(s.start)} – ${hm(s.end)} (${durFmt((s.end - s.start) / 60000.0)})"
          else "${kindLabel(s)} · sometime between ${hm(s.start)} and ${hm(s.end)}. The phone wasn't connected, so this is worked out from the battery level.")
 }

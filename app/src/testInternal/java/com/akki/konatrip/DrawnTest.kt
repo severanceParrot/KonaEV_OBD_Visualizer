@@ -28,34 +28,27 @@ class DrawnTest {
     private val log = (0..1500).map { i -> Sample(i * 1000L, kmh = 40 + 20 * sin(i / 60.0), kw = 6 + 9 * sin(i / 37.0)) }
     private val logged = CarFacts.Log(12.0, true, 40.0, listOf(.02, -.05, .7, .0), 37.0, 37.6, .4, 21.0, mapOf(true to (4..19).associateWith { if (it < 15) 41.0 else 18.0 }, false to (4..19).associateWith { 7.0 }),
         now - 3 * 86_400_000L to 90.0, listOf(EnergyUse(AIR, .4), EnergyUse(ROLLING, 1.1), EnergyUse(SPEEDING, .35), EnergyUse(CLIMATE, .43), EnergyUse(HILLS, -.1)))
-    private fun launch(top: Double) = Move(now, true, (0..45).map { (it / 5.0).let { s -> Move.Point(s, top * (1 - kotlin.math.exp(-s / 5)) / (1 - kotlin.math.exp(-1.8)), if (s < 1) 95 * s else 95 - s * 4) } })
-    private fun stop(regen: Double) = Move(now, false, (0..30).map { (it / 5.0).let { s -> Move.Point(s, 62 - s * 10, -regen * sin(s / 6 * 3.1)) } })
-    private val moves = listOf(30.0, 46.0, 18.0, 40.0, 52.0, 35.0).map { stop(it) } + launch(104.0) + stop(44.0)
-    private val drive = CarFacts.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged, moves, 3.9 to 8.1)
+    private val drive = CarFacts.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged)
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> CarFacts.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
     private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
-        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 7, d, dark); t += .1f }
+        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 5, d, dark); t += .1f }
         File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
     }
 
-    @Test fun pages() { (0..6).forEach { shot("page$it", it, drive) } }
-    @Test fun night() { (0..6).forEach { shot("night$it", it, drive, dark = true) } }
+    @Test fun pages() { (0..4).forEach { shot("page$it", it, drive) } }
+    @Test fun night() { (0..4).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons. */
-    @Test fun kona() { (0..6).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona7", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona8", CarArt.DRIVE, brake, 1055, 505)
-        for (n in (0..8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
+    @Test fun kona() { (0..4).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona5", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona6", CarArt.DRIVE, brake, 1055, 505)
+        for (n in (0..6).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
             assertTrue("$n: page buttons", ((b.width - 285 * z).toInt() until b.width step 2).all { x -> (0 until (160 * z).toInt() step 2).all { y -> b.getPixel(x, y) == bg } }) } }
-    private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged, moves, 3.9 to 8.1) }
-    @Test fun wide() { (0..6).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("wide7", CarArt.CHARGE, charging(false), 1280, 620) }
-    @Test fun replay() {
-        val still = CarFacts.of(Snap(car.copy(current = 2.0), LiveState(running = true, recording = true, car = car.copy(current = 2.0), trip = trips[0], kmh = 0.0), trips, null), .9, emptyList(), false, logged, moves, 3.9 to 8.1)
-        shot("replay-stop", CarArt.REPLAY, still, at = 4.5f); shot("replay-launch", CarArt.REPLAY, still, at = 14f)
-    }
+    private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged) }
+    @Test fun wide() { (0..4).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("wide5", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun charging() { shot("charge", CarArt.CHARGE, charging(false)); shot("charge-dc", CarArt.CHARGE, charging(true), dark = true) }
-    @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..7).forEach { shot("none$it", it, none) } }
+    @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..5).forEach { shot("none$it", it, none) } }
 
     @Test fun sinceAnyCharge() {
         val s = CarFacts.sinceOf(now - 3 * 86_400_000L, 86.0, 70.0, trips, trip(10, 13.0), 8.0, 25.0)
@@ -78,6 +71,18 @@ class DrawnTest {
         assertTrue(drive.rangeAt(70.0)!! > drive.rangeAt(80.0)!!)
         assertEquals(9 * 18.4 / 8.03, CarFacts.perDay(trips, now)!!, .1)
         assertNull(CarFacts.perDay(trips.take(1), now))
+    }
+
+    /** A wheel that hasn't reported waits, nothing is worked out from the four until it has, and then all of it is. */
+    @Test fun lateTyre() {
+        val late = car.copy(tyres = listOf(37.0 to 34, 36.2 to 35, 34.8 to 33, Double.NaN to -50))
+        fun of(c: CarData, saved: CarData) = CarFacts.of(Snap(c.or(saved), LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 52.0), trips, null), .9, emptyList(), false, logged)
+        val before = of(late, car); assertTrue(before.tyres!![3].waiting); assertEquals(29.0, before.tyres!![3].psi, 0.0); assertTrue(!before.tyres!![3].low); assertNull(before.softKm)
+        val after = of(car, car); assertTrue(after.tyres!!.none { it.waiting }); assertTrue(after.tyres!![3].low); assertTrue(after.softKm!! < 0)
+        assertTrue(of(CarData(socBms = 70.0), CarData()).tyres!!.all { it.waiting })
+        shot("kona7", CarArt.TYRES, before, 1055, 505, dark = true); shot("page-late", CarArt.TYRES, before)
+        fun at(s: Int, d: Double) = Sample(s * 1000L, tp = listOf(35.0, 35.0, 35.0, d))
+        assertEquals(34.0, startPsi(listOf(at(0, Double.NaN), at(60, 20.0), at(130, 34.0), at(900, 37.0)))!![3], 0.0)
     }
 
     @Test fun leaks() {

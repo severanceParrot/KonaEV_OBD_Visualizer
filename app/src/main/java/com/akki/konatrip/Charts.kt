@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -154,20 +155,33 @@ fun TripChart(
     }
 }
 
+/** The shape of a reading over a trip, without axes: gaps stay gaps, and a reading that never moved is a flat line. */
+@Composable
+fun Spark(v: List<Double>, color: Color, modifier: Modifier) = Canvas(modifier) {
+    val ok = v.filter { !it.isNaN() }; if (ok.size < 2) return@Canvas
+    val lo = ok.min(); val d = ok.max() - lo; val pad = 2.dp.toPx(); val h = size.height - 2 * pad
+    val p = Path(); var pen = false
+    v.forEachIndexed { i, a ->
+        if (a.isNaN()) { pen = false; return@forEachIndexed }
+        val x = size.width * i / (v.size - 1); val y = pad + if (d < 1e-6) h / 2 else (h * (1 - (a - lo) / d)).toFloat()
+        if (pen) p.lineTo(x, y) else p.moveTo(x, y); pen = true
+    }
+    if (ok.size == v.size) drawPath(Path().apply { addPath(p); lineTo(size.width, size.height); lineTo(0f, size.height); close() }, Brush.verticalGradient(listOf(color.copy(alpha = .28f), Color.Transparent)))
+    drawPath(p, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round))
+}
+
 /** A row of small labelled numbers under a chart, e.g. Min / Avg / Max. */
 @Composable
 fun StatLine(vararg items: Pair<String, String>) = Row(Modifier.fillMaxWidth()) {
     items.forEach { (k, v) -> Column(Modifier.weight(1f)) { Text(k, color = Dim, fontSize = 11.sp); Text(v, color = Ink, fontSize = 15.sp) } }
 }
 
-/** Energy bars with axes: kWh/100km per stretch, regen below zero, dashed trip average.
- * With [parts], each bar is cut by use (in the order of [USES]) and the measured figure is a white mark on it. */
+/** Energy bars with axes: kWh/100km per stretch, regen below zero, dashed trip average. */
 @Composable
-fun EnergyBars(bars: List<Double>, avg: Double, xMax: Double, cursor: Float?, onScrub: (Float) -> Unit, parts: List<DoubleArray?>? = null) {
+fun EnergyBars(bars: List<Double>, avg: Double, xMax: Double, cursor: Float?, onScrub: (Float) -> Unit) {
     val ok = bars.filter { !it.isNaN() }
     if (ok.isEmpty()) { Note("No data recorded for this"); return }
-    val yt = remember(bars) { val up = parts?.mapNotNull { p -> p?.sumOf { maxOf(0.0, it) } }?.maxOrNull() ?: 0.0; val down = parts?.mapNotNull { p -> p?.sumOf { minOf(0.0, it) } }?.minOrNull() ?: 0.0
-        ticks(minOf(0.0, ok.min(), down), maxOf(ok.max(), up, avg.takeIf { !it.isNaN() } ?: 0.0) * 1.05) }
+    val yt = remember(bars) { ticks(minOf(0.0, ok.min()), maxOf(ok.max(), avg.takeIf { !it.isNaN() } ?: 0.0) * 1.05) }
     val xt = remember(xMax) { ticks(0.0, xMax, 4).filter { it <= xMax + 1e-9 } }
     val lo = yt.first(); val hi = yt.last()
     val labelPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Dim.toArgb() } }
@@ -187,13 +201,6 @@ fun EnergyBars(bars: List<Double>, avg: Double, xMax: Double, cursor: Float?, on
         bars.forEachIndexed { k, v ->
             if (v.isNaN()) return@forEachIndexed
             val y0 = y(0.0); val y1 = y(v)
-            parts?.getOrNull(k)?.let { p ->
-                var up = 0.0; var down = 0.0
-                p.forEachIndexed { i, e -> val from = if (e < 0) down else up; if (e < 0) down += e else up += e
-                    val a = y(from); val b = y(from + e); drawRect(useColor(USES[i]), Offset(left + k * bw + bw * .1f, minOf(a, b)), Size(bw * .8f, abs(b - a))) }
-                drawRect(Bg, Offset(left + k * bw, y1 - 2.5.dp.toPx()), Size(bw, 5.dp.toPx())); drawRect(Ink, Offset(left + k * bw, y1 - 1.5.dp.toPx()), Size(bw, 3.dp.toPx()))
-                return@forEachIndexed
-            }
             drawRoundRect(if (v < 0) Green else consColor(v), Offset(left + k * bw + bw * .14f, minOf(y0, y1)), Size(bw * .72f, abs(y1 - y0).coerceAtLeast(2f)), CornerRadius(3f))
         }
         drawLine(Dim, Offset(left, y(0.0)), Offset(size.width, y(0.0)), 1.5f)
