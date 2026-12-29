@@ -37,7 +37,7 @@ class DrawnCarService : CarAppService() {
 }
 
 /**
- * Drive, This trip, Since last charge, Battery health and Tyres, changed by swiping or the ‹ › buttons (they hide after a
+ * Power and speed, Drive, This trip, Since last charge, Battery health and Tyres, changed by swiping or the ‹ › buttons (they hide after a
  * few seconds); the last one is remembered. Charging joins them, and comes up by itself, while the car charges.
  */
 class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
@@ -56,6 +56,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var charging = false
 
     private var data = CarFacts()
+    private val speedo = Speedo()
     private var dataAt = 0L
     private var readyAt = 0L // when the car was first seen ready; 0 while not
     @Volatile private var tally: Tally? = null
@@ -129,7 +130,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     // ‹ › buttons narrowing the visible area.
     private fun isSplit(r: Rect) = !r.isEmpty && surface?.let { r.width() < it.width * 0.7f } == true
 
-    /** Readings change about once a second, so four looks a second are plenty; [CarArt] smooths the needles between them. */
+    /** What is worked out from the readings, four times a second; power and speed go to [CarArt] straight away. */
     private fun refresh() {
         val now = System.currentTimeMillis()
         if (now - dataAt < 250) return
@@ -155,7 +156,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         }
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
-        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.DRIVE, -1) }
+        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.COCKPIT, -1) }
     }
 
     /** What the last 25 trips and 20 charges say; a second or two of reading. */
@@ -185,7 +186,9 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         // The visible area keeps clear of the buttons, which hide themselves; using it left empty bands. Use the whole
         // width, and stop above the host's bottom bar.
         val area = if (isSplit(visible)) card else Rect(0, 0, sc.width, if (visible.isEmpty) sc.height else visible.bottom)
+        val live = TripService.live.value; val on = data.linked // every reading as it comes in, not four times a second
+        val now = (if (on) live.car.powerKw else null) to if (on) speedo.of(live.kmh, live.car.rpm) else null
         val canvas = runCatching { sf.lockHardwareCanvas() }.getOrNull() ?: return
-        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE, data, carContext.isDarkMode) } finally { sf.unlockCanvasAndPost(canvas) }
+        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE, data, carContext.isDarkMode, now) } finally { sf.unlockCanvasAndPost(canvas) }
     }
 }

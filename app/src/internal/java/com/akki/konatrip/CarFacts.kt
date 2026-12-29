@@ -48,6 +48,8 @@ class CarFacts(
         /** The last charge: when it ended and at what %; and where the energy of this drive went. */
         val charged: Pair<Long, Double>? = null, val uses: List<EnergyUse>? = null)
 
+    /** Range left (km), the same figure as on the phone. */
+    val range get() = if (kwh == null || usual == null) null else kwh / usual * 100 + if (done) 0.0 else vsKm ?: 0.0
     /** Range left (km) if you held [kmh]; an estimate from air, tyres and climate. */
     fun rangeAt(kmh: Double) = kwh?.let { it / Insights.steadyPer100(kmh, aux) * 100 }
 
@@ -196,5 +198,18 @@ class CarFacts(
             }
             return List(n) { if (d[it] > km / n * .2) e[it] / d[it] * 100 else null }
         }
+    }
+}
+
+/**
+ * Speed at the pace of the battery readings, from the motor. GPS comes once a second, so it only teaches how many km/h a
+ * motor turn is worth, and only while it agrees with the Kona's gearing (about .0156): until then, GPS it is.
+ */
+class Speedo {
+    private var each = 0.0
+    fun of(gps: Double?, rpm: Int?): Double? {
+        val turn = rpm?.let(::abs) ?: return gps
+        if (gps != null && gps > 20 && turn > 0) (gps / turn).takeIf { it in .014..0.0172 }?.let { each = if (each == 0.0) it else each + (it - each) * .02 }
+        return if (each > 0) turn * each else gps
     }
 }

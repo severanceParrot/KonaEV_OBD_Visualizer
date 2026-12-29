@@ -33,22 +33,27 @@ class DrawnTest {
 
     private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
-        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 5, d, dark); t += .1f }
+        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark); t += .1f }
         File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
     }
 
-    @Test fun pages() { (0..4).forEach { shot("page$it", it, drive) } }
-    @Test fun night() { (0..4).forEach { shot("night$it", it, drive, dark = true) } }
+    @Test fun pages() { (0..5).forEach { shot("page$it", it, drive) } }
+    @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons. */
-    @Test fun kona() { (0..4).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona5", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona6", CarArt.DRIVE, brake, 1055, 505)
-        for (n in (0..6).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
+    @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)
+        for (n in (0..8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
             assertTrue("$n: page buttons", ((b.width - 285 * z).toInt() until b.width step 2).all { x -> (0 until (160 * z).toInt() step 2).all { y -> b.getPixel(x, y) == bg } }) } }
     private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged) }
-    @Test fun wide() { (0..4).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("wide5", CarArt.CHARGE, charging(false), 1280, 620) }
+    @Test fun wide() { (0..5).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("small-cockpit", CarArt.COCKPIT, drive, 800, 480); shot("split-cockpit", CarArt.COCKPIT, brake, 520, 620); shot("wide6", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun charging() { shot("charge", CarArt.CHARGE, charging(false)); shot("charge-dc", CarArt.CHARGE, charging(true), dark = true) }
-    @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..5).forEach { shot("none$it", it, none) } }
+    @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..6).forEach { shot("none$it", it, none) } }
+
+    @Test fun motorSpeed() {
+        val s = Speedo(); assertEquals(30.0, s.of(30.0, null)!!, 0.0); assertEquals(30.0, s.of(30.0, 9000)!!, 0.0) // no motor reading, or one that can't be right
+        repeat(50) { s.of(50.0, 3200) }; assertEquals(62.5, s.of(50.0, 4000)!!, .5); assertEquals(0.0, s.of(null, 0)!!, 0.0) // ahead of GPS, and without it
+    }
 
     @Test fun sinceAnyCharge() {
         val s = CarFacts.sinceOf(now - 3 * 86_400_000L, 86.0, 70.0, trips, trip(10, 13.0), 8.0, 25.0)
@@ -80,7 +85,7 @@ class DrawnTest {
         val before = of(late, car); assertTrue(before.tyres!![3].waiting); assertEquals(29.0, before.tyres!![3].psi, 0.0); assertTrue(!before.tyres!![3].low); assertNull(before.softKm)
         val after = of(car, car); assertTrue(after.tyres!!.none { it.waiting }); assertTrue(after.tyres!![3].low); assertTrue(after.softKm!! < 0)
         assertTrue(of(CarData(socBms = 70.0), CarData()).tyres!!.all { it.waiting })
-        shot("kona7", CarArt.TYRES, before, 1055, 505, dark = true); shot("page-late", CarArt.TYRES, before)
+        shot("kona-late", CarArt.TYRES, before, 1055, 505, dark = true); shot("page-late", CarArt.TYRES, before)
         fun at(s: Int, d: Double) = Sample(s * 1000L, tp = listOf(35.0, 35.0, 35.0, d))
         assertEquals(34.0, startPsi(listOf(at(0, Double.NaN), at(60, 20.0), at(130, 34.0), at(900, 37.0)))!![3], 0.0)
     }
