@@ -318,4 +318,8 @@ object Prefs {
     /** Which Android Auto page was showing last (0-3). */
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
+    /** The looks of the drawn car screen's Power and speed page (internal build only), and which one is on. Pictures: assets kona/look0.webp… */
+    val LOOKS = listOf("Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono")
+    fun look(c: Context) = p(c).getInt("look", 0)
+    fun setLook(c: Context, v: Int) = p(c).edit().putInt("look", v).apply()
 }

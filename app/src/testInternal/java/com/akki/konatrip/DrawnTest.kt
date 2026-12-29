@@ -31,9 +31,9 @@ class DrawnTest {
     private val drive = CarFacts.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged)
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> CarFacts.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
-    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false) {
+    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0]) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
-        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark); t += .1f }
+        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look); t += .1f }
         File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
@@ -49,6 +49,15 @@ class DrawnTest {
     @Test fun wide() { (0..5).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("small-cockpit", CarArt.COCKPIT, drive, 800, 480); shot("split-cockpit", CarArt.COCKPIT, brake, 520, 620); shot("wide6", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun charging() { shot("charge", CarArt.CHARGE, charging(false)); shot("charge-dc", CarArt.CHARGE, charging(true), dark = true) }
     @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..6).forEach { shot("none$it", it, none) } }
+
+    @Test fun looks() { Prefs.LOOKS.forEachIndexed { i, n -> shot("look$i", 0, drive, 1055, 505, look = n); shot("look$i-night", 0, drive, 1055, 505, dark = true, look = n); shot("look$i-back", 0, brake, 1055, 505, look = n)
+        shot("look$i-start", 0, drive, 1055, 505, at = 1.6f, look = n); shot("look$i-none", 0, CarFacts(), 1055, 505, look = n); shot("look$i-split", 0, drive, 520, 620, look = n) } }
+
+    /** The drums rest on a figure and carry each other round. */
+    @Test fun drums() {
+        assertEquals(listOf(0f, 1f, 2f, 7f, 4f), Themes.drumsAt(1274.2, 5).toList()); assertEquals(listOf(0f, 1f, 2f, 7f, 5f), Themes.drumsAt(1274.9, 5).toList())
+        assertEquals(listOf(.5f, 9.5f, 9.5f), Themes.drumsAt(99.5, 3).toList()); assertEquals(listOf(1f, 0f, 0f), Themes.drumsAt(100.0, 3).toList())
+    }
 
     @Test fun motorSpeed() {
         val s = Speedo(); assertEquals(30.0, s.of(30.0, null)!!, 0.0); assertEquals(30.0, s.of(30.0, 9000)!!, 0.0) // no motor reading, or one that can't be right

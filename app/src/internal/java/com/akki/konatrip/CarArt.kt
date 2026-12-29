@@ -85,12 +85,14 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     private var push = 0f; private var pace = 0f // how fast power and speed are moving on screen
     private var top = 0f; private var topFor = 0f; private var back = 0f // the peak of this pull (kW), and what this slowdown gave back (Wh)
     private var w = 800f; private var h = 720f; private var wide = false; private var m = 800f // [m] = width of the main part; the figures' column is right of it
+    private val themes = Themes(assets, ::still); private var look = Prefs.LOOKS[0]; private var step = 0f; private var restart = true; private var dark = false
     private var fade = 1f; private var grow = 1f // of the page being drawn: how visible, and how far its figures and bars have come up
 
     /** One frame: [page], arriving from [from] for [since] seconds; [t] = seconds since the screen opened. */
-    fun draw(c: Canvas, area: Rect, t: Float, page: Int, from: Int, since: Float, dir: Int, pages: Int, d: CarFacts, dark: Boolean = false, now: Pair<Double?, Double?> = d.kw to d.kmh) {
+    fun draw(c: Canvas, area: Rect, t: Float, page: Int, from: Int, since: Float, dir: Int, pages: Int, d: CarFacts, dark: Boolean = false, now: Pair<Double?, Double?> = d.kw to d.kmh, look: String = Prefs.LOOKS[0]) {
+        restart = t < last || last < 0; this.look = look
         val dt = if (t < last || last < 0) 0f else (t - last).coerceAtMost(.2f)
-        last = t; k = if (dark || page == COCKPIT) night else day; pic.colorFilter = if (dark) dim else null
+        step = dt; this.dark = dark; last = t; k = if (dark || page == COCKPIT) night else day; pic.colorFilter = if (dark) dim else null
         val v = (now.second ?: 0.0).toFloat(); val kw = (now.first ?: 0.0).toFloat()
         glide(speed, pace, v, dt).let { (a, b) -> speed = max(0f, a); pace = b }; glide(power, push, kw, dt).let { (a, b) -> power = a; push = b }
         if (power >= top) { top = power; topFor = 0f } else { topFor += dt; if (topFor > 1.6f) top = max(max(power, 0f), top - 45 * dt) }
@@ -120,7 +122,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
 
     private fun page(c: Canvas, page: Int, a: Float, g: Float, dx: Float, t: Float, d: CarFacts) {
         fade = a; grow = g; c.save(); c.translate(dx, 0f)
-        when (page) { TRIP -> trip(c, d); SINCE -> since(c, d); BATTERY -> battery(c, d); TYRES -> tyres(c, t, d); CHARGE -> charge(c, d); COCKPIT -> cockpit(c, d); else -> drive(c, d) }
+        when (page) { TRIP -> trip(c, d); SINCE -> since(c, d); BATTERY -> battery(c, d); TYRES -> tyres(c, t, d); CHARGE -> charge(c, d); COCKPIT -> if (look == Prefs.LOOKS[0]) cockpit(c, d) else theme(c, d, a); else -> drive(c, d) }
         c.restore()
     }
 
@@ -305,6 +307,12 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         val v = Units.spd(speed.toDouble()); val step = if (Units.mi) 40 to 60 else 80 to 100; fun at(v: Double) = d.rangeAt(if (Units.mi) v * Units.MI else v)
         val (n, a, b) = if (v >= step.first - 20) Triple("If you slow down by 10 ${Units.sU}", v - 10, v) else Triple("At ${step.first} instead of ${step.second} ${Units.sU}", step.first.toDouble(), step.second.toDouble())
         return n to at(a)?.let { it - at(b)!! }
+    }
+
+    /** The other looks of this page; they fill the screen, so a page change fades them as one. */
+    private fun theme(c: Canvas, d: CarFacts, a: Float) {
+        if (a < 1) c.saveLayerAlpha(0f, 0f, w, h, (255 * a).roundToInt())
+        themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark), step, restart); if (a < 1) c.restore()
     }
 
     /** Two round instruments, always dark: power on the left (green side = going back in), speed on the right, the battery between them. */

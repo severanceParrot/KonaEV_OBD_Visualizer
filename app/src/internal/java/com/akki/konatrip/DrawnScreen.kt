@@ -57,6 +57,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
 
     private var data = CarFacts()
     private val speedo = Speedo()
+    private var look = Prefs.look(c)
     private var dataAt = 0L
     private var readyAt = 0L // when the car was first seen ready; 0 while not
     @Volatile private var tally: Tally? = null
@@ -120,6 +121,12 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         if (abs(velocityX) > 600 && abs(velocityX) > abs(velocityY)) go(if (velocityX < 0) 1 else -1)
     }
 
+    /** A tap on Power and speed goes to its next look. */
+    override fun onClick(x: Float, y: Float) {
+        if (page != CarArt.COCKPIT || t - movedAt < 1f) return
+        look = (look + 1).mod(Prefs.LOOKS.size); Prefs.setLook(carContext, look)
+    }
+
     override fun onSurfaceAvailable(c: SurfaceContainer) { surface = c; restart() }
     override fun onSurfaceDestroyed(c: SurfaceContainer) { surface = null }
     override fun onVisibleAreaChanged(r: Rect) {
@@ -154,6 +161,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
         }
+        look = Prefs.look(carContext) // it can be changed on the phone too
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
         if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.COCKPIT, -1) }
@@ -189,6 +197,6 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         val live = TripService.live.value; val on = data.linked // every reading as it comes in, not four times a second
         val now = (if (on) live.car.powerKw else null) to if (on) speedo.of(live.kmh, live.car.rpm) else null
         val canvas = runCatching { sf.lockHardwareCanvas() }.getOrNull() ?: return
-        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE, data, carContext.isDarkMode, now) } finally { sf.unlockCanvasAndPost(canvas) }
+        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE, data, carContext.isDarkMode, now, Prefs.LOOKS[look.mod(Prefs.LOOKS.size)]) } finally { sf.unlockCanvasAndPost(canvas) }
     }
 }

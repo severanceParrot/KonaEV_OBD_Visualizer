@@ -11,6 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -305,6 +309,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
         OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
     }
+    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) LooksPanel()
     UnitsPanel()
     Panel("Electricity price") {
         var v by remember { mutableStateOf(f(Prefs.tariff(ctx))) }
@@ -377,4 +382,19 @@ fun UnitsPanel() = Panel("Units") {
         }
         Note((if (Units.eff != Units.Eff.KWH100) "14 kWh/100 km is ${Units.ef(14.0)} ${Units.eU}. " else "") + "Applies here and on the car screen.")
     }
+}
+
+/** Which look the drawn car screen's Power and speed page takes; only the internal build has the pictures, so only it shows this. */
+@Composable
+private fun LooksPanel() = Panel("Car screen theme") {
+    val ctx = LocalContext.current; var on by remember { mutableIntStateOf(Prefs.look(ctx)) }
+    Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme.")
+    Prefs.LOOKS.withIndex().chunked(2).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("kona/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+            Column(Modifier.weight(1f).selectable(on == i, role = Role.RadioButton) { on = i; Prefs.setLook(ctx, i) }) {
+                Image(pic, null, Modifier.fillMaxWidth().aspectRatio(528f / 253).clip(RoundedCornerShape(12.dp)).border(if (on == i) 3.dp else 0.dp, if (on == i) Green else Color.Transparent, RoundedCornerShape(12.dp)))
+                Text(name, Modifier.padding(top = 6.dp, bottom = 8.dp), color = if (on == i) Green else Ink, fontWeight = if (on == i) FontWeight.SemiBold else FontWeight.Normal)
+            } }
+        if (row.size == 1) Spacer(Modifier.weight(1f))
+    } }
 }
