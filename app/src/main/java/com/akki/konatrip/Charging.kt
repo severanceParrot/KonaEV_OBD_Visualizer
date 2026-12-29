@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,22 +98,22 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
                     Stat("Spent on charging", "₹${rupees(paid.sumOf { it.price!! })}", "", Modifier.weight(1f))
                     Stat("Average", "₹${f(paid.sumOf { it.price!! } / paid.sumOf { it.kwh }.coerceAtLeast(0.1), 1)}", "per kWh", Modifier.weight(1f))
                 }
-                Note("From ${paid.size} of ${sessions.size} ${if (sessions.size == 1) "charge" else "charges"} with a price. Tap a charge to add its price.")
+                Note("From ${paid.size} of ${sessions.size} ${if (sessions.size == 1) "charge" else "charges"} with a cost.")
             }
         }
         val done = if (now != null) sessions.drop(1) else sessions
         val last = done.firstOrNull()
         if (last == null) { if (now == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } } }
-        else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) } }
+        else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) { editing = last } } }
         if (done.size > 1) {
             item { Text("Earlier", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
-            items(done.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it, per100) } }
+            items(done.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it) { editing = it } } }
         }
     }
 }
 
 @Composable
-private fun LastCharge(s: ChargeSession, per100: Double) = Panel {
+private fun LastCharge(s: ChargeSession, per100: Double, cost: () -> Unit) = Panel {
     Note("Last charge · ${dayLabel(s.end)}")
     Row(verticalAlignment = Alignment.Bottom) {
         Text("+${(s.socTo - s.socFrom).roundToInt()}", color = s.tint, fontSize = 56.sp, fontWeight = FontWeight.Light)
@@ -126,7 +127,7 @@ private fun LastCharge(s: ChargeSession, per100: Double) = Panel {
         Stat("Range added", s.rangeKm(per100).takeIf { !it.isNaN() }?.let { "${Units.d(it).roundToInt()}" } ?: "–", Units.dU, Modifier.weight(1f))
         Stat(if (s.dc) "Peak" else "Speed", s.peakKw?.let { f(it, 1) } ?: "–", "kW", Modifier.weight(1f))
     }
-    s.price?.let { p -> Note("Paid ₹${p.roundToInt()}" + if (s.kwh > 0) " · ₹${f(p / s.kwh, 1)} per kWh" else "") }
+    CostChip(s, cost)
     Note(if (s.live) "${kindLabel(s)} · ${hm(s.start)} – ${hm(s.end)} (${durFmt((s.end - s.start) / 60000.0)})"
          else "${kindLabel(s)} · sometime between ${hm(s.start)} and ${hm(s.end)}. The phone wasn't connected, so this is worked out from the battery level.")
 }
@@ -143,7 +144,7 @@ private fun SocBar(from: Double, to: Double, tint: Color = Ink) = Canvas(Modifie
 }
 
 @Composable
-private fun ChargeRow(s: ChargeSession, per100: Double) = Row(
+private fun ChargeRow(s: ChargeSession, cost: () -> Unit) = Row(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardC).padding(16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -155,7 +156,19 @@ private fun ChargeRow(s: ChargeSession, per100: Double) = Row(
         Spacer(Modifier.height(8.dp)); SocBar(s.socFrom, s.socTo, s.tint)
     }
     Spacer(Modifier.width(16.dp))
-    Text(s.price?.let { "₹${it.roundToInt()}" } ?: s.rangeKm(per100).takeIf { !it.isNaN() }?.let { "+${Units.d(it).roundToInt()} ${Units.dU}" } ?: "", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Light)
+    CostChip(s, cost)
+}
+
+/** What a charge cost, or the button to say so; either way a tap opens the entry. */
+@Composable
+internal fun CostChip(s: ChargeSession, onClick: () -> Unit) = Column(
+    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp)).background(if (s.price == null) s.tint.copy(alpha = .2f) else Color.White.copy(alpha = .08f))
+        .clickable(onClickLabel = "Enter the cost", role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.Center) {
+    if (s.price == null) Text("Add cost", color = s.tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    else {
+        Text("₹${rupees(s.price)}", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (s.kwh > 0) Text("₹${f(s.price / s.kwh)} a unit", color = Soft, fontSize = 12.sp)
+    }
 }
 
 /** Plug outline for AC, a bolt for DC. */
@@ -305,12 +318,12 @@ object ChargeLog {
 
 }
 
-/** Price paid and where, for a charge at a public charger. */
+/** What a charge cost, by the charger's price per unit (kWh) or the total on the bill, and where. */
 @Composable
-private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSession) -> Unit) {
+internal fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSession) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var perKwh by remember { mutableStateOf(false) } // enter the charger's rate instead of the total
-    var price by remember { mutableStateOf(s.price?.let { f(it, 0) } ?: "") }
+    var perKwh by remember { mutableStateOf(s.kwh > 0) } // the charger's rate, else the total
+    var price by remember { mutableStateOf(s.price?.let { if (perKwh) f(it / s.kwh, 2) else f(it, 0) } ?: "") }
     var place by remember { mutableStateOf(s.place ?: "") }
     val total = price.toDoubleOrNull()?.let { if (perKwh) it * s.kwh else it }
     AlertDialog(
@@ -319,18 +332,18 @@ private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSessi
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(false to "Total paid", true to "Price per kWh").forEach { (k, label) ->
-                        androidx.compose.material3.FilterChip(perKwh == k, { if (perKwh != k) { perKwh = k; price = "" } }, { Text(label) })
+                    listOf(true to "Per unit", false to "Total paid").forEach { (k, label) ->
+                        androidx.compose.material3.FilterChip(perKwh == k, { if (perKwh != k) { price = total?.let { f(if (k) it / s.kwh.coerceAtLeast(.1) else it, if (k) 2 else 0) } ?: ""; perKwh = k } }, { Text(label) })
                     }
                 }
-                OutlinedTextField(price, { price = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text(if (perKwh) "₹ per kWh" else "Price paid") },
+                OutlinedTextField(price, { price = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text(if (perKwh) "Price per unit (kWh)" else "Total paid") },
                     prefix = { Text("₹ ") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                if (perKwh && total != null) Text("= ₹${total.roundToInt()} for ${f(s.kwh, 1)} kWh", color = Dim, fontSize = 13.sp)
-                if (!s.dc) TextButton({ perKwh = true; price = f(Prefs.tariff(ctx), 1) }) { Text("Home rate · ₹${f(Prefs.tariff(ctx), 1)} per kWh", color = Ink) }
+                if (perKwh && total != null) Text("₹${rupees(total)} for the ${f(s.kwh, 1)} units that reached the battery. The charger bills a little more, so type the total if you have the bill.", color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
+                if (!s.dc) TextButton({ perKwh = true; price = f(Prefs.tariff(ctx), 1) }) { Text("Use home rate, ₹${f(Prefs.tariff(ctx), 1)} a unit", color = Ink) }
                 OutlinedTextField(place, { place = it.take(40) }, label = { Text("Where (optional)") }, singleLine = true)
             }
         },
-        confirmButton = { TextButton({ save(s.copy(price = total, place = place.trim().ifEmpty { null })) }) { Text("Save", color = Ink) } },
+        confirmButton = { TextButton(enabled = price.isBlank() || total != null, onClick = { save(s.copy(price = total, place = place.trim().ifEmpty { null })) }) { Text("Save", color = Ink) } },
         dismissButton = { TextButton(dismiss) { Text("Cancel", color = Dim) } },
     )
 }
@@ -362,7 +375,7 @@ internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, ba
             Spacer(Modifier.weight(1f))
             if (!liveNow) {
                 TextButton(onClick = { if (sure) delete() else sure = true }) { Text(if (sure) "Tap again to delete" else "Delete", color = if (sure) Red else Dim, fontSize = 16.sp) }
-                if (!sure) TextButton(onClick = edit) { Text(if (s.price == null) "Add price" else "Edit price", color = Ink, fontSize = 16.sp) }
+                if (!sure) TextButton(onClick = edit) { Text(if (s.price == null) "Add cost" else "Edit cost", color = Ink, fontSize = 16.sp) }
             }
         }
         Header("${dayLabel(s.end)} · ${kindLabel(s)}",

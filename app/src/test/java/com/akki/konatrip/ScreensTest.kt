@@ -1,5 +1,6 @@
 package com.akki.konatrip
 
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.test.core.app.ApplicationProvider
@@ -40,8 +41,8 @@ class ScreensTest {
     }
 
     /** A page as the app shows it: over its light and the car, standing where the camera ends up. */
-    private fun page(name: String, page: Page, plugged: Boolean = false, dc: Boolean = false, kmh: Double? = null, ui: @Composable () -> Unit) = shot(name) {
-        val stage = androidx.compose.runtime.remember { Stage(true).also { it.page = page; it.plugged = plugged; it.dc = dc; it.kmh = kmh; it.step(0f) } }
+    private fun page(name: String, page: Page, plugged: Boolean = false, dc: Boolean = false, ui: @Composable () -> Unit) = shot(name) {
+        val stage = androidx.compose.runtime.remember { Stage(true).also { it.page = page; it.plugged = plugged; it.dc = dc; it.step(0f) } }
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(Bg)) {
             StageView(stage, true, androidx.compose.ui.unit.Dp(0f))
             androidx.compose.runtime.CompositionLocalProvider(LocalStage provides stage, LocalTint provides page.tint) { ui() }
@@ -56,6 +57,7 @@ class ScreensTest {
         TripWriter(ctx, id).apply { samples.take(900).forEach { add(it.copy(t = id + it.t)) }; finish() }
         CarStore.save(ctx, car)
         maintenanceData()
+        ChargeLog.add(ctx, ChargeSession(now - 26 * 3_600_000L, now - 25 * 3_600_000L, 41.0, 79.0, 15.1, 38.0, true))
         page("home", Page.HOME) { HomeScreen(LiveState(), car.copy(tyres = listOf(28.0 to 34, 36.2 to 35, 34.8 to 33, 35.0 to 33)), System.currentTimeMillis() - 7_200_000, go = {}) }
     }
 
@@ -72,7 +74,7 @@ class ScreensTest {
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
     fun drive() { val ctx = withTrip()
-        page("drive", Page.DRIVE, kmh = 54.0) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car, (0..290).map { k -> System.currentTimeMillis() - (290 - k) * 1000L to LiveState(car = car.copy(current = 60 * sin(k / 20.0)), kmh = 54.0) }) } }
+        page("drive", Page.DRIVE) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car, (0..290).map { k -> System.currentTimeMillis() - (290 - k) * 1000L to LiveState(car = car.copy(current = 60 * sin(k / 20.0)), kmh = 54.0) }) } }
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h2700dp-xxhdpi")
     fun battery() { maintenanceData(); page("battery", Page.HEALTH) { HealthScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
@@ -87,7 +89,8 @@ class ScreensTest {
         s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")) // not plugged in: the battery, no cable
         s.plugged = true; run(240); assert(s.frame.startsWith("cl"))
         s.page = Page.HOME; run(); assertEquals("plug00", s.frame)
-        s.plugged = false; s.hold(); s.drag(-15f); s.letGo(0f); run(); assertEquals("turn15", s.frame)
+        assertEquals(1f, s.gone) // Live has no car
+        s.plugged = false
         s.page = Page.TRIPS; run(); assertEquals(1f, s.gone)
     }
 
@@ -128,6 +131,14 @@ class ScreensTest {
         page("charging", Page.CHARGE) { ChargingScreen(s, 13.5) }
         page("charging_live", Page.CHARGE, plugged = true) { ChargingScreen(listOf(ChargeSession(now - 70 * 60_000, now, 41.0, 62.4, 8.2, 7.1, true)) + s.drop(1), 12.2, charging = true, kw = 7.0, battC = 29) }
         page("charging_fast", Page.CHARGE, plugged = true, dc = true) { ChargingScreen(listOf(ChargeSession(now - 14 * 60_000, now, 41.0, 62.4, 8.2, 38.0, true)) + s.drop(1), 12.2, charging = true, kw = 36.0, battC = 34) }
+    }
+
+    /** Typing the charger's price per unit, on the charge page's own dialog. */
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+    @Test fun chargeCost() = androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { sc ->
+        sc.onActivity { a -> a.setContent { KonaTheme { EditCharge(ChargeSession(now - 3_600_000, now, 41.0, 79.0, 15.0, 38.0, true, price = 330.0), {}) {} } } }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/charge_cost.png")
     }
 
     /** A DC fast charge watched live, with the phone away for 8 minutes in the middle (a break in the curves). */

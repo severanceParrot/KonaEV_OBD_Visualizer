@@ -28,7 +28,8 @@ import kotlin.math.sin
 /**
  * The drawn car screen, plain and matte like a Tesla's dash: a rendered Kona on a flat background, small text, little colour.
  * One camera path around the car (front, behind, above) joins the pages: changing page flies the camera along it.
- * Made for the Kona's nearly square screen; a wide one moves the figures into a column on the right.
+ * On the Kona's wide screen the figures stand in a column on the right; a split screen puts them underneath.
+ * Android Auto lays its page buttons over the top right corner, so nothing is drawn there ([CORNER_W] × [CORNER_H]).
  * [draw] is called ~60 times a second; what moves between readings (speed, power, the road) is eased here.
  */
 class CarArt(private val assets: AssetManager, private val wait: Boolean = false) {
@@ -41,7 +42,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { fontFeatureSettings = "tnum" }
     private val pic = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val dim = ColorMatrixColorFilter(ColorMatrix().apply { setScale(.84f, .84f, .86f, 1f) })
+    private val dim = ColorMatrixColorFilter(ColorMatrix().apply { setScale(.72f, .72f, .74f, 1f) })
     private val box = RectF(); private val path = Path(); private val clip = Path()
 
     // ---- the pictures: big ones for where the camera rests, and the flight between them
@@ -124,15 +125,15 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     /** Where the camera rests for a page: frame of the flight, and the picture's middle and width on the screen. Null = no car on it. */
     private class Spot(val f: Float, val x: Float, val y: Float, val w: Float)
     private fun spot(page: Int, play: Boolean): Spot? = when (page) {
-        DRIVE -> behind(if (wide) h - 34 else rows(1) - 40, 262f, m * .98f)
+        DRIVE -> behind(meter() - if (wide) 80 else 62, if (wide) 250f else 215f, m * .98f, if (wide) m * .61f else m / 2)
         REPLAY -> if (play) behind(rows(if (wide) 0 else 1) - 176, 170f, m * .8f) else null
-        CHARGE -> front(178f, if (wide) h - 116 else rows(1) - 98)
+        CHARGE -> front(190f, if (wide) h - 116 else rows(1) - 98)
         BATTERY -> front(if (wide) 190f else 168f, if (wide) h - 30 else rows(1) - 18)
         SINCE -> front(206f, if (wide) h - 90 else rows(2) - 52)
         CAR -> { val top = 34f; val b = if (wide) h - 34 else rows(1) - 24; Spot(TOP, m / 2, (top + b) / 2, (b - top) / .64f) }
         else -> null
     }
-    private fun behind(bottom: Float, top: Float, most: Float) = min((bottom - top) / .47f, most).let { Spot(BEHIND, m / 2, bottom - it * .8f * .365f, it) }
+    private fun behind(bottom: Float, top: Float, most: Float, x: Float = m / 2) = min((bottom - top) / .47f, most).let { Spot(BEHIND, x, bottom - it * .8f * .365f, it) }
     private fun front(top: Float, bottom: Float) = min((bottom - top) / .47f, (m - 40) / .74f).let { Spot(FRONT, m / 2 + it * .02f, (top + bottom) / 2, it) }
 
     private fun scene(c: Canvas, page: Int, from: Int, since: Float, opening: Boolean, t: Float, d: CarFacts, play: Pair<Move, Double>?) {
@@ -211,7 +212,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         fun pt(x: Float, y: Float): Pair<Float, Float> { val ry = 9.336f + y; val dep = ry * .9336f + 4.304f * .3584f; val up = ry * .3584f - 4.304f * .9336f
             return at.left + at.width() * (.5f + x / dep / .4617f) to at.top + at.height() * (.5f - up / dep / .4617f * 1.25f) }
         fun quad(x: Float, hw: Float, y0: Float, y1: Float, paint: Paint) { path.rewind(); val q = listOf(pt(x - hw, y0), pt(x - hw, y1), pt(x + hw, y1), pt(x + hw, y0)); q.forEachIndexed { i, (px, py) -> if (i == 0) path.moveTo(px, py) else path.lineTo(px, py) }; path.close(); c.drawPath(path, paint) }
-        c.save(); val floor = if (wide) h else rows(1) - 2; c.clipRect(0f, 0f, m, if (at.width() < m * .8f && at.bottom < floor) at.bottom else floor)
+        c.save(); val floor = min(at.bottom, meter() - 26); c.clipRect(0f, 0f, m, floor)
         val edge = ink(if (k === day) 0xFFDFE1E3.toInt() else 0xFF1D1F22.toInt(), a); quad(0f, 1.78f, -4.5f, 14f, edge)
         for (x in listOf(-1.78f, 1.78f)) { var y = -4.5f - road % 6; while (y < 14) { quad(x, .055f, max(y, -4.5f), y + 3, ink(k.lane, a)); y += 6 } }
         val reach = (abs(power) / 100).coerceAtMost(1f).pow(.6f) * 10.5f
@@ -222,6 +223,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
                 listOf(-.7f to 0f, 0f to .55f, .7f to 0f, .7f to .28f, 0f to .83f, -.7f to .28f).forEachIndexed { i, (x, o) -> pt(x, y + if (power > 0) o else .83f - o).let { (px, py) -> if (i == 0) path.moveTo(px, py) else path.lineTo(px, py) } }
                 path.close(); c.drawPath(path, ink(col, .75f * a * end)); y += 1.5f } }
         c.restore()
+        p.reset(); p.shader = LinearGradient(0f, floor - 60, 0f, floor, k.bg and 0xFFFFFF, k.bg, Shader.TileMode.CLAMP); c.drawRect(0f, floor - 60, m, floor + 1, p); p.reset()
         val top = at.top.coerceAtLeast(0f); val far = pt(0f, 13f).second; p.reset(); p.shader = LinearGradient(0f, max(far, top) - 4, 0f, max(far, top) + 120, k.bg, k.bg and 0xFFFFFF, Shader.TileMode.CLAMP); c.drawRect(0f, 0f, m, max(far, top) + 120, p); p.reset(); p.isAntiAlias = true
     }
 
@@ -237,26 +239,41 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         txt.color = color; txt.alpha = (255 * fade).roundToInt()
         c.drawText(s, when (align) { -1 -> x; 0 -> x - w / 2; else -> x - w }, y, txt); return w
     }
-    private fun figure(c: Canvas, v: String, unit: String, x: Float, y: Float, size: Float, align: Int = -1, color: Int = k.ink, max: Float = 9999f) {
+    private fun figure(c: Canvas, v: String, of: String, x: Float, y: Float, size: Float, align: Int = -1, color: Int = k.ink, max: Float = 9999f) {
+        val unit = if (v == "–") "" else of
         val u = (size * .4f).coerceAtLeast(22f)
         fun both() = run { txt.typeface = medium; txt.textSize = size; txt.letterSpacing = if (size > 60) -.035f else -.02f; val a = txt.measureText(v); txt.typeface = regular; txt.textSize = u; txt.letterSpacing = 0f; a to (if (unit.isEmpty()) 0f else txt.measureText(unit) + size * .12f) }
         val (a, b) = both(); val z = min(1f, max / (a + b)); val x0 = if (align > 0) x - (a + b) * z else x
         text(c, v, x0, y, size * z, color, bold = true); if (unit.isNotEmpty()) text(c, unit, x0 + (a + size * .12f) * z, y, u * z)
     }
-    private fun head(c: Canvas, v: String, unit: String, line: String, under: String? = null, y: Float = 100f, color: Int = k.ink, max: Float = m - 64) {
-        figure(c, v, unit, 32f, y, 78f, color = color, max = max); text(c, line, 32f, y + 42, 27f, k.ink, bold = true, max = max); under?.let { text(c, it, 32f, y + 76, 25f, max = max) }
+    private fun head(c: Canvas, v: String, unit: String, line: String, under: String? = null, y: Float = 100f, color: Int = k.ink) {
+        val max = if (y > CORNER_H - 20) m - 64 else free
+        figure(c, v, unit, 32f, y, 78f, color = color, max = min(max, free)); text(c, line, 32f, y + 42, 28f, k.ink, bold = true, max = max); under?.let { text(c, it, 32f, y + 77, 25f, max = max) }
     }
-    private fun title(c: Canvas, a: String, b: String) { text(c, a, 32f, 62f, 27f, k.ink, bold = true); text(c, b, m - 32, 62f, 25f, align = 1, max = m * .5f) }
+    private fun title(c: Canvas, a: String, b: String) { val x = 32 + text(c, a, 32f, 62f, 28f, k.ink, bold = true, max = free * .6f); text(c, b, x + 14, 62f, 25f, max = free - x + 18) }
+    /** How wide words at the very top may run. */
+    private val free get() = min(m - 64, w - CORNER_W - 48)
 
-    private class Fact(val name: String, val v: String, val unit: String = "", val warn: Boolean = false)
+    /** [note] says what the figure means; there is room for it beside the car, not under it. */
+    private class Fact(val name: String, val v: String, val unit: String = "", val warn: Boolean = false, val note: String = "")
     /** Top of the figures under the main part when they take [n] rows of three. */
     private fun rows(n: Int) = h - 122 - (n - 1) * 122
     private fun facts(c: Canvas, vararg f: Fact) {
         val cols = if (wide) (if (f.size > 3) 2 else 1) else 3; val x0 = if (wide) m + 24 else 32f; val gap = 28f; val cw = (w - 32 - x0 + gap) / cols - gap
-        val high = if (wide) (h - 72) / 3 else 122f; val y0 = if (wide) 40f else rows((f.size + 2) / 3)
-        f.forEachIndexed { i, a -> val x = x0 + i % cols * (cw + gap); val y = y0 + i / cols * high; val big = if (wide) 62f else 42f
-            bar(c, x, y, cw, 2f, k.line); text(c, a.name, x, y + if (wide) 48 else 40, if (wide) 27f else 24f, max = cw); figure(c, a.v, a.unit, x, y + if (wide) 118 else 88, big, color = if (a.warn) k.amber else k.ink, max = cw) }
+        val y0 = if (wide) CORNER_H + 12 else rows((f.size + 2) / 3); val high = if (wide) (h - y0) / 3 else 122f
+        f.forEachIndexed { i, a -> val x = x0 + i % cols * (cw + gap); val y = y0 + i / cols * high; val big = if (f.size > 3) 52f else 58f
+            bar(c, x, y, cw, 2f, k.line); val col = if (a.warn) k.amber else k.ink
+            if (wide) { text(c, a.name, x, y + 42, 27f, k.ink, bold = a.note.isNotEmpty(), max = cw); figure(c, a.v, a.unit, x, y + 104, big, color = col, max = cw); text(c, a.note, x, y + 140, 24f, max = cw) }
+            else { figure(c, a.v, a.unit, x, y + 50, 42f, color = col, max = cw); wrap(a.name, cw).forEachIndexed { n, l -> text(c, l, x, y + 80 + n * 26, 22f, max = cw) } } }
     }
+    /** [s] in at most two lines of [max]. */
+    private fun wrap(s: String, max: Float): List<String> {
+        txt.typeface = regular; txt.textSize = 22f; txt.letterSpacing = 0f; if (txt.measureText(s) <= max) return listOf(s)
+        val cut = s.indices.lastOrNull { s[it] == ' ' && txt.measureText(s, 0, it) <= max } ?: return listOf(s)
+        return listOf(s.take(cut), s.drop(cut + 1))
+    }
+    /** Where the power bar's top is on Drive. */
+    private fun meter() = (if (wide) h else rows(1)) - 64
     private fun dots(c: Canvas, page: Int, pages: Int, since: Float) {
         fade = ((3.4f - since) / .6f).coerceIn(0f, 1f); if (fade > 0) for (i in 0 until pages) c.drawCircle(m / 2 + (i - (pages - 1) / 2f) * 18, h - 10, 4f, ink(if (i == page) k.ink else k.mid, if (i == page) 1f else .5f)); fade = 1f
     }
@@ -269,7 +286,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     private fun rupees(perKm: Double?) = up(perKm)?.let { f(if (Units.mi) it * Units.MI else it) } ?: "–"
     private fun money(v: Double?) = up(v)?.let { "₹${it.roundToInt()}" } ?: "–"
     private fun away(km: Double) = up(km)!!.let(Units::d).let { if (km < 100) f(it) else "${it.roundToInt()}" }
-    private fun use(per100: Double?) = per100?.let { Fact("Average", Units.ef(it), Units.eU) } ?: Fact("Average", "–", Units.eU)
+    private fun use(per100: Double?) = per100?.let { Fact("Average use", Units.ef(it), Units.eU) } ?: Fact("Average use", "–", Units.eU)
     private fun time(m: Int?) = if (m == null) "–" to "" else if (m < 60) "$m" to "min" else "${m / 60}:%02d".format(Locale.US, m % 60) to "h"
     private fun caps(s: String) = s.replaceFirstChar(Char::uppercase)
     private fun clock(t: Long, f: String = "HH:mm") = SimpleDateFormat(f, Locale.US).format(java.util.Date(t))
@@ -279,26 +296,41 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     /** Kilometres gained by easing off, or below 60 what 80 instead of 100 would give. */
     private fun slower(d: CarFacts): Pair<String, Double?> {
         val v = Units.spd(speed.toDouble()); val step = if (Units.mi) 40 to 60 else 80 to 100; fun at(v: Double) = d.rangeAt(if (Units.mi) v * Units.MI else v)
-        val (n, a, b) = if (v >= step.first - 20) Triple("10 ${Units.sU} slower", v - 10, v) else Triple("${step.first} instead of ${step.second}", step.first.toDouble(), step.second.toDouble())
+        val (n, a, b) = if (v >= step.first - 20) Triple("If you slow down by 10 ${Units.sU}", v - 10, v) else Triple("At ${step.first} instead of ${step.second} ${Units.sU}", step.first.toDouble(), step.second.toDouble())
         return n to at(a)?.let { it - at(b)!! }
     }
 
     private fun drive(c: Canvas, d: CarFacts) {
-        // power along the top edge: right = spent, left = back into the battery
-        bar(c, 0f, 0f, m, 7f, k.line); val x = m / 2 * (abs(power) / 100).coerceAtMost(1f).pow(.7f); bar(c, if (power < 0) m / 2 - x else m / 2, 0f, x, 7f, if (power < 0) k.green else k.blue); bar(c, m / 2 - 1.5f, 0f, 3f, 14f, k.ink)
-        val v = up(d.vsKm); head(c, if (d.vsKm != null && d.done) signed1(v!!) else signed(d.vsKm), Units.dU, d.why?.let { if (it == "This trip") "How you're driving" else caps(it) } ?: if (d.vsKm == null) "Learning your usual" else "About your usual", if (d.done) "last drive, against your usual" else "range against your usual", max = m * .58f)
-        figure(c, if (d.kmh == null) "–" else Units.spd(speed.toDouble()).roundToInt().toString(), "", m - 32, 100f, 78f, 1); text(c, Units.sU, m - 32, 142f, 25f, align = 1)
+        val v = d.vsKm; val near = v != null && !d.done && abs(Units.d(v)) < 1.5
+        head(c, if (near) "Same range" else v?.let { if (d.done) f(Units.d(abs(up(it)!!))) else whole(Units.d(abs(it))) } ?: "–", if (near) "" else Units.dU,
+            if (v == null) "Learning your usual range" else if (near) "as with your usual driving" else if (d.done) (if (v >= 0) "of range saved on your last drive" else "of range lost on your last drive") else if (v > 0) "more range than you usually get" else "less range than you usually get",
+            if (v == null) "Shows after a few drives" else if (near) null else d.why?.takeIf { it != "This trip" }?.let { if (it.startsWith("At ")) "Because it's ${it.drop(3)}" else "Because of ${it.replaceFirstChar(Char::lowercase)}" } ?: "Because of how you're driving")
+        meter(c, meter())
         val (n, gain) = slower(d); val stop = d.runs.lastOrNull { !it.launch }
-        facts(c, Fact(if (d.toHome) "Home with" else "Back to start with", whole(d.backSoc), "%", (d.backSoc ?: 99.0) < 20), Fact(n, signed(gain), Units.dU), Fact("Last stop saved", whole(stop?.score), "%"))
+        facts(c, Fact(if (d.toHome) "Battery when you get home" else "Battery if you turn back", whole(d.backSoc), "%", (d.backSoc ?: 99.0) < 20, if (d.backSoc == null) "Shows while you drive" else if (d.toHome) "If you head home from here" else "Once you're back where you set off"),
+            Fact(if (wide) n else "range $n".replace("range If", "if").replace("range At", "at"), signed(gain), Units.dU, note = "Extra range on this charge"),
+            Fact(if (wide) "Energy saved by your last braking" else "of your last braking saved", whole(stop?.score), "%", note = if (stop == null) "Shows after you brake from speed" else "Went back into the battery, not the brakes"))
+    }
+
+    /** Power now as a thick bar: left of the mark braking fills the battery, right of it driving empties it. */
+    private fun meter(c: Canvas, y: Float) {
+        val full = m - 64; val zero = 32 + full * .375f; val back = power <= -1; val high = 36f // 60 kW in, 100 out
+        bar(c, 32f, y, full, high, k.line)
+        val x = min(abs(power) / 160 * full, if (back) zero - 32 else 32 + full - zero); if (abs(power) >= 1) bar(c, if (back) zero - x else zero, y, x, high, if (back) k.green else k.blue)
+        bar(c, zero - 2, y - 8, 4f, high + 16, k.ink)
+        // the figure stands at the end the bar runs to, clear of the car's shadow
+        val now = " ${abs(power).roundToInt()} kW"; val out = power >= 1
+        text(c, if (back) "Regen$now" else "Regen", 32f, y - 16, if (back) 34f else 25f, if (back) k.green else k.soft, bold = back)
+        text(c, if (out) "Power$now" else "Power", 32 + full, y - 16, if (out) 34f else 25f, if (out) k.blue else k.soft, 1, out)
     }
 
     private fun trip(c: Canvas, d: CarFacts) {
         val t = d.trip; title(c, if (t?.done == true) "Last trip" else "Current trip", t?.let { (if (it.done) clock(it.start, "EEE HH:mm") else "since ${clock(it.start)}") } ?: "")
         val l = t?.less; val same = l != null && abs(l) < 1
         head(c, if (same) "Same" else l?.let { "${whole(abs(it))} %" } ?: "–", if (t == null) "" else if (same) "energy as usual" else if (l == null) "" else if (l > 0) "less energy than usual" else "more energy than usual",
-            if (t == null) "Starts with your next drive" else if (l == null) "Compares after the first ${Units.dU}" else t.why?.let { "Mostly from $it" } ?: "A bit of everything", y = 158f, color = if (l != null && l < -5) k.amber else k.ink)
+            if (t == null) "Starts with your next drive" else if (l == null) "Compares after the first ${Units.dU}" else t.why?.let { "Mostly because of $it" } ?: "No single reason stands out", y = 158f, color = if (l != null && l < -5) k.amber else k.ink)
         val y = if (wide) 316f else 250f + (rows(2) - 468f) / 2; val full = m - 64; val tint = listOf(k.ink, k.blue, k.mid, if (k === day) 0xFFA9C4F2.toInt() else 0xFF3A5688.toInt(), k.line)
-        text(c, "Where it went, estimate", 32f, y + 10, 25f)
+        text(c, "Where the energy went (estimate)", 32f, y + 10, 25f)
         if (t == null || t.uses.isEmpty()) { bar(c, 32f, y + 32, full, 26f, k.line); text(c, "Fills in after the first ${Units.dU}", 32f, y + 96, 25f) }
         else { var x = 32f; val n = t.uses.size
             t.uses.forEachIndexed { i, (name, pct) -> val wd = (full * pct / 100).toFloat(); val on = ((grow * 1.6f) - i * .12f).coerceIn(0f, 1f); bar(c, x, y + 32, (wd - 4) * on, 26f, tint[i.coerceAtMost(4)])
@@ -306,20 +338,20 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
                 val lx = 32 + full / n * i; bar(c, lx, y + 82, 12f, 12f, tint[i.coerceAtMost(4)]); text(c, "${whole(pct)} %", lx + 20, y + 95, 27f, k.ink, bold = true, max = full / n - 26); text(c, name, lx, y + 128, 24f, max = full / n - 12); x += wd } }
         if (wide) bars(c, d, 32f, y + 172, m - 64, h - y - 206, small = true)
         facts(c, Fact("Distance", t?.let { away(it.km) } ?: "–", Units.dU), Fact("Time", time(t?.minutes?.roundToInt()).first, time(t?.minutes?.roundToInt()).second), use(t?.per100),
-            Fact("Battery used", whole(t?.pct), "%"), Fact("Regen gave back", t?.backKm?.takeIf { !it.isNaN() }?.let(::away) ?: "–", Units.dU), Fact("Cost", money(t?.cost)))
+            Fact("Battery used", whole(t?.pct), "%"), Fact("Range from braking", t?.backKm?.takeIf { !it.isNaN() }?.let(::away) ?: "–", Units.dU), Fact("Cost", money(t?.cost)))
     }
 
     private fun since(c: Canvas, d: CarFacts) {
         val s = d.since; val now = System.currentTimeMillis()
         title(c, "Since last charge", s?.let { "${if (now - it.at < 86_400_000 && clock(now, "d") == clock(it.at, "d")) "Today" else clock(it.at, if (now - it.at < 6 * 86_400_000L) "EEEE" else "d MMM")}, to ${it.to.roundToInt()} %" } ?: "")
         val n = d.days?.roundToInt()
-        head(c, whole(d.days), if (n == 1) "day until you need to charge" else "days until you need to charge", if (d.days == null) (if (s == null) "Shows after your next charge" else "Learning how far you drive a day") else "At your ${s?.perDay?.let { "${Units.d(it).roundToInt()} ${Units.dU}" } ?: "distance"} a day, down to 20 %", y = 158f)
+        head(c, if ((n ?: 0) > 30) "30+" else whole(d.days), if (n == 1) "day until you need to charge" else "days until you need to charge", if (d.days == null) (if (s == null) "Shows after your next charge" else "Learning how far you drive a day") else "At your ${s?.perDay?.let { "${Units.d(it).roundToInt()} ${Units.dU}" } ?: "distance"} a day, down to 20 %", y = 158f)
         val y = if (wide) h - 44 else rows(2) - 22
         d.soc?.let { text(c, " left", 32 + text(c, "${it.roundToInt()} %", 32f, y, 27f, k.green, bold = true), y, 25f) }
         s?.let { text(c, "${whole(it.used)} % used", m - 32, y, 25f, align = 1) }
         val l = s?.less
         facts(c, Fact("Distance", s?.let { away(it.km) } ?: "–", Units.dU), Fact("Drives", s?.drives?.toString() ?: "–"), use(s?.per100),
-            Fact("Against usual", l?.let { "${whole(abs(it))} %" } ?: "–", if (l == null) "" else if (l >= 0) "less" else "more", (l ?: 0.0) < -5), Fact("Lost while parked", whole(s?.parked), "%", (s?.parked ?: 0.0) > 5), Fact("Cost", money(s?.cost)))
+            Fact("Energy against usual", l?.let { "${whole(abs(it))} %" } ?: "–", if (l == null) "" else if (l >= 0) "less" else "more", (l ?: 0.0) < -5), Fact("Lost while parked", whole(s?.parked), "%", (s?.parked ?: 0.0) > 5), Fact("Cost", money(s?.cost)))
     }
 
     /** Each stretch of road against your usual: up = took less, down = took more. */
@@ -329,14 +361,16 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
             val b = (off * h * .5).toFloat().coerceIn(-h * .36f, h * .5f) * on; bar(c, x + i * st, if (b > 0) mid - 3 - b else mid + 3, st - 5, abs(b), if (b > 0) k.green else k.mid) }
         bar(c, x, mid - 1, w - 5, 2f, k.ink, .6f)
         if (u == null || d.bars.all { it == null }) text(c, "Shows as you drive", x + w / 2, mid - 24, 25f, align = 0)
+        else text(c, "Green: less energy than usual", x + w / 2, y + h + if (small) 8 else 12, 22f, align = 0)
         text(c, "${Units.d(each * BARS).roundToInt()} ${Units.dU} ago", x, y + h + if (small) 8 else 12, 22f); text(c, "now", x + w - 5, y + h + if (small) 8 else 12, 22f, align = 1)
     }
     private fun energy(c: Canvas, d: CarFacts) {
         val each = CarFacts.window / BARS; val u = d.usual; val sum = if (u == null || d.bars.all { it == null }) null else d.bars.filterNotNull().sumOf { (1 - it / u) * each }
-        head(c, sum?.let { signed1(up(it)!!) } ?: "–", Units.dU, "Over the last ${Units.d(CarFacts.window).roundToInt()} ${Units.dU}, against your usual")
-        val x0 = if (wide) m + 24 else 32f; val right = w - 32; val y0 = if (wide) 100f else h * .56f; val list = d.moves.ifEmpty { MOVES.map { it to null } }; val rh = (h - 26 - y0) / list.size
-        bars(c, d, 32f, 176f, m - 64, (if (wide) h - 50 else y0 - 78) - 176)
-        text(c, "What moves your range, ${Units.dU}, estimate", x0, y0 - 14, 25f, max = right - x0)
+        val over = "in the last ${Units.d(CarFacts.window).roundToInt()} ${Units.dU}"
+        head(c, sum?.let { f(Units.d(abs(up(it)!!))) } ?: "–", Units.dU, if (sum == null) "Compares your driving with your usual" else if (sum >= 0) "of range gained $over" else "of range lost $over", if (sum == null) "Shows as you drive" else "Compared with your usual driving")
+        val x0 = if (wide) m + 24 else 32f; val right = w - 32; val y0 = if (wide) CORNER_H + 60 else h * .56f; val list = d.moves.ifEmpty { MOVES.map { it to null } }; val rh = (h - 26 - y0) / list.size
+        bars(c, d, 32f, 200f, m - 64, (if (wide) h - 50 else y0 - 78) - 200)
+        text(c, "What changes your range now, in ${Units.dU} (estimate)", x0, y0 - 14, 25f, max = right - x0)
         val mid = mix(x0, right, .68f); val half = (right - x0) * .19f; val most = max(10.0, list.maxOf { abs(it.second?.takeIf { v -> !v.isNaN() } ?: 0.0) })
         list.forEachIndexed { i, (n, v) -> val y = y0 + i * rh; bar(c, x0, y, right - x0, 2f, k.line); val b = y + rh / 2 + 10; text(c, n, x0, b, 27f, k.ink, max = (right - x0) * .46f)
             val l = ((v?.takeIf { !it.isNaN() } ?: 0.0) / most * half).toFloat() * out(grow * 1.8f - i * .15f); bar(c, if (l > 0) mid else mid + l, y + rh / 2 - 7, abs(l), 16f, if (l > 0) k.green else k.mid); bar(c, mid - 1, y + rh / 2 - 13, 2f, 28f, k.ink, .6f)
@@ -345,9 +379,9 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
 
     private fun battery(c: Canvas, d: CarFacts) {
         val mean = d.cells.average(); val low = d.cells.indices.filter { (d.cells[it] - mean) * 1000 < -30 }; val mv = d.log.sagMv
-        head(c, one(d.log.capacity), "kWh really holds", if (d.cells.isEmpty()) "Cells not read yet" else if (low.isEmpty() && (mv ?: 0.0) <= 60) "All 90 cells pulling together" else if (low.size == 1) "Cell ${low[0] + 1} is falling behind" else if (low.isEmpty()) "One cell drops under load" else "${low.size} cells falling behind",
-            if (d.log.capacity == null) "after a charge of 30 % or more" else "${f(CAPACITY_KWH)} when new, estimate", color = k.ink)
-        facts(c, Fact("Gap under load", whole(mv), "mV", (mv ?: 0.0) > 60), Fact("Fast charge now", whole(d.fastKw), "kW"), Fact("Lost while parked", one(d.log.parkedPct), "% a day", (d.log.parkedPct ?: 0.0) >= 1))
+        val state = if (d.cells.isEmpty()) "Cells not read yet" else if (low.isEmpty() && (mv ?: 0.0) <= 60) "All 90 cells pulling together" else if (low.size == 1) "Cell ${low[0] + 1} is falling behind" else if (low.isEmpty()) "One cell drops under load" else "${low.size} cells falling behind"
+        head(c, one(d.log.capacity), "kWh", if (d.log.capacity == null) "Battery size shows after a charge of 30 %" else "is what your battery holds, ${f(CAPACITY_KWH)} when new", state)
+        facts(c, Fact("Cell gap on hard pulls", whole(mv), "mV", (mv ?: 0.0) > 60, if (mv == null) "Shows after a hard pull" else "Best cell against the weakest"), Fact("Fastest charge right now", whole(d.fastKw), "kW", note = "If you plugged into a fast charger"), Fact("Lost while parked", one(d.log.parkedPct), "% a day", (d.log.parkedPct ?: 0.0) >= 1, if (d.log.parkedPct == null) "Shows after three days parked" else "Your average between drives"))
     }
 
     private fun car(c: Canvas, t: Float, d: CarFacts) {
@@ -357,18 +391,20 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
             val w = d.tyres?.getOrNull(i)?.takeIf { !d.settling }; val bad = w != null && (w.low || w.leaking); val days = w?.days?.takeIf { !w.low }; val col = if (bad) k.amber else k.ink
             if (w != null) { val on = out(grow * 2 - i * .2f); bar(c, if (left) m / 2 - half - 10 else m / 2 + half + 4, y - 44 * on, 6f, 88 * on, if (bad) k.amber else k.green, if (bad) .4f + .6f * beat else 1f) }
             if (days != null) { figure(c, whole(days), if (days.roundToInt() == 1) "day" else "days", x, y, 50f, a, col, room); text(c, "to ${Units.pf(Insights.LOW_PSI)} ${Units.pU}", x, y + 36, 25f, k.ink, a, max = room); text(c, "Slow leak", x, y + 68, 24f, align = a, max = room) }
-            else { text(c, if (d.settling) "Settling" else if (w == null) "Not read" else if (w.low) "Pump up" else if (w.week == null) "Learning" else "Holding", x, y + 4, 32f, if (w == null) k.soft else col, a, true, room); w?.let { text(c, "${Units.pf(it.psi)} ${Units.pU}", x, y + 38, 25f, align = a, max = room) } } }
+            else { text(c, if (d.settling) "Settling" else if (w == null) "Not read" else if (w.low) "Pump up" else "Good", x, y + 4, 32f, if (w == null) k.soft else col, a, true, room); w?.let { text(c, "${Units.pf(it.psi)} ${Units.pU}", x, y + 38, 25f, align = a, max = room) } } }
         fade = full; val soft = d.softKm?.coerceAtMost(0.0)
-        facts(c, Fact("Home charging", d.homeCost?.let { "₹${rupees(it)}" } ?: "–", "a ${Units.dU}"), Fact("Fast charging", d.fastCost?.let { "₹${rupees(it)}" } ?: "–", "a ${Units.dU}"), Fact("Tyre pressure costs", soft?.let { whole(-Units.d(it)) } ?: "–", Units.dU, (soft ?: 0.0) <= -3))
+        facts(c, Fact("Range lost to soft tyres", if (soft != null && soft > -.5) "None" else soft?.let { whole(-Units.d(it)) } ?: "–", if (soft != null && soft > -.5) "" else Units.dU, (soft ?: 0.0) <= -3, if (soft == null) "Learning your best pressure" else if (soft > -.5) "Your pressures are good" else "Pump them up to win it back"),
+            Fact("Cost when charged at home", d.homeCost?.let { "₹${rupees(it)}" } ?: "–", "a ${Units.dU}", note = "At your home rate"),
+            Fact("Cost when fast charged", d.fastCost?.let { "₹${rupees(it)}" } ?: "–", "a ${Units.dU}", note = if (d.fastCost == null) "Add a fast charge's cost in the app" else "From the costs you entered"))
     }
 
     private fun charge(c: Canvas, d: CarFacts) {
         val ch = d.charge; val col = if (ch?.dc == true) k.blue else k.green; val stop = ch?.stop ?: 80
-        head(c, one(ch?.days), "days", if (ch == null) "Not charging" else "of your driving added", ch?.vsKw?.let { if (abs(it) < .5) "as fast as usual here" else "${f(abs(it))} kW ${if (it > 0) "faster" else "slower"} than usual here" }, max = m * .56f)
-        figure(c, ch?.ready ?: "–", "", m - 32, 100f, 78f, 1); text(c, if ((d.soc ?: 0.0) < stop) "ready at $stop %" else "full", m - 32, 142f, 25f, align = 1)
+        head(c, one(ch?.days), "days", if (ch == null) "Not charging" else "of your driving added", ch?.vsKw?.let { if (abs(it) < .5) "as fast as usual here" else "${f(abs(it))} kW ${if (it > 0) "faster" else "slower"} than usual here" })
+        val at = if ((d.soc ?: 0.0) < stop) "Reaches $stop % at" else "Full at"; if (wide) { figure(c, ch?.ready ?: "–", "", m - 32, 100f, 78f, 1); text(c, at, m - 32, 142f, 25f, align = 1) }
         val y = (if (wide) h - 90 else rows(1) - 66); val full = m - 64; bar(c, 32f, y, full, 16f, k.line); bar(c, 32f, y, (full * (d.soc ?: 0.0) / 100).toFloat() * grow, 16f, col); bar(c, 32 + full * stop / 100 - 1.5f, y - 8, 3f, 32f, k.ink)
         text(c, d.soc?.let { "${it.roundToInt()} %" } ?: "–", 32f, y + 48, 27f, k.ink, bold = true); ch?.let { text(c, it.limit, m - 32, y + 48, 25f, align = 1) }
-        val (b, bu) = time(ch?.rest); facts(c, Fact("Each hour adds", ch?.perHour?.let { whole(Units.d(it)) } ?: "–", Units.dU), Fact("Last ${100 - max(stop, d.soc?.toInt() ?: 0)} % takes", b, bu), Fact("Cost so far", money(ch?.cost)))
+        val (b, bu) = time(ch?.rest); facts(c, if (wide) Fact("Each hour adds", ch?.perHour?.let { whole(Units.d(it)) } ?: "–", Units.dU, note = "Of range, at the speed now") else Fact(at, ch?.ready ?: "–"), Fact("Last ${100 - max(stop, d.soc?.toInt() ?: 0)} % takes", b, bu, note = "It slows down as it fills"), Fact("Cost so far", money(ch?.cost), note = "Set the real cost in the app after"))
     }
 
     /** Standing still: the last stop and the last launch play in turn at real speed, each holding its end for 3 s. */
@@ -379,22 +415,22 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         return plays[0] to 0.0
     }
     private fun say(m: Move) = if (m.score >= 60) "Great, mostly regen" else if (m.score >= 40) "Lift off a little earlier for more" else "The brake pads took most of it"
-    private fun timed(m: Move?, half: Boolean): Fact { val to = if (half) (if (Units.mi) 30 else 50) else if (Units.mi) 60 else 100; return Fact("0 to $to", m?.to(if (Units.mi) to * Units.MI else to.toDouble())?.let { f(it) } ?: "–", "s") }
+    private fun timed(m: Move?, half: Boolean): Fact { val to = if (half) (if (Units.mi) 30 else 50) else if (Units.mi) 60 else 100; return Fact("0 to $to ${Units.sU}", m?.to(if (Units.mi) to * Units.MI else to.toDouble())?.let { f(it) } ?: "–", "s", note = "Your last launch") }
 
     /** Moving: how well braking fills the battery, a bar a stop. */
     private fun stops(c: Canvas, d: CarFacts) {
         val stops = d.runs.filter { !it.launch }; val stop = stops.lastOrNull(); val all = stops.takeIf { it.isNotEmpty() }?.let { l -> l.sumOf { it.back } / l.sumOf { it.motion } * 100 }?.coerceAtMost(100.0)
-        head(c, whole(stop?.score), if (stop == null) "" else "% of your last stop saved", stop?.let(::say) ?: "Shows after your next stop")
-        val y0 = 196f; val y1 = (if (wide) h else rows(1)) - 70; val st = (m - 64 + 10) / 16
+        head(c, whole(stop?.score), "%", if (stop == null) "How much your braking saves" else "of your last braking went into the battery", stop?.let(::say) ?: "Shows after your next stop")
+        val y0 = 206f; val y1 = (if (wide) h else rows(1)) - 70; val st = (m - 64 + 10) / 16
         for (i in 0 until 16) { val s = stops.getOrNull(stops.size - 16 + i)?.score; val x = 32 + i * st; bar(c, x, y0, st - 10, y1 - y0, k.line, .45f)
             if (s != null) ((y1 - y0) * s / 100).toFloat().times(out(grow * 2 - i * .05f)).let { bar(c, x, y1 - it, st - 10, it, if (s < 40) k.mid else k.green) } }
         text(c, "Your last 16 stops, newest right. Estimate", 32f, y1 + 36, 25f, max = m - 64)
-        facts(c, Fact("This drive", whole(all), "%"), Fact("Came back", d.usual?.let { u -> away(stops.sumOf { s -> s.back } / u * 100) } ?: "–", Units.dU), timed(d.runs.lastOrNull { it.launch }, true))
+        facts(c, Fact("Braking saved, this drive", whole(all), "%", note = "Average over all your stops"), Fact("Range won by braking", d.usual?.let { u -> away(stops.sumOf { s -> s.back } / u * 100) } ?: "–", Units.dU, note = "So far on this drive"), timed(d.runs.lastOrNull { it.launch }, true))
     }
     private fun play(c: Canvas, m: Move, at: Double, d: CarFacts) {
         val now = m.at(at); val col = if (m.launch) k.blue else k.green; val wd = this.m
         figure(c, "${Units.spd(now.kmh).roundToInt()}", Units.sU, 32f, 100f, 78f); text(c, if (m.launch) "Last launch, replay" else "Last stop, replay", 32f, 142f, 27f, k.ink, bold = true)
-        figure(c, "${abs(now.kw).roundToInt()}", "kW", wd - 32, 100f, 78f, 1, col); text(c, if (now.kw < 0) "into the battery" else "from the battery", wd - 32, 142f, 25f, align = 1)
+        if (wide) figure(c, "${abs(now.kw).roundToInt()}", "kW", wd - 32, 100f, 78f, 1, col); if (wide) text(c, if (now.kw < 0) "into the battery" else "from the battery", wd - 32, 142f, 25f, align = 1)
         // speed as a line, power as the shape under it; both draw themselves as it plays
         val y1 = (if (wide) h else rows(1)) - 46; val y0 = y1 - 100; val top = max(m.p.maxOf { it.kmh }, 40.0); val most = max(m.p.maxOf { abs(it.kw) }, 20.0); val n = 90; val full = wd - 64
         fun x(i: Int) = 32 + full * i / n
@@ -406,12 +442,13 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         }
         val px = (32 + full * at / m.seconds).toFloat(); c.drawCircle(px, (y1 - now.kmh / top * 100).toFloat(), 8f, ink(k.ink)); bar(c, px - 1, y0 - 10, 2f, 110f, k.ink, .25f)
         text(c, "Speed, and power below it", 32f, y1 + 32, 23f); text(c, "${f(at)} s", wd - 32, y1 + 32, 23f, align = 1)
-        if (m.launch) { val best = d.best.first; facts(c, timed(m, true), timed(m, false), Fact(if (Units.mi) "Best to 30" else "Best to 50", best?.let { f(it) } ?: "–", "s")) }
-        else facts(c, Fact("Saved, estimate", "${m.score.roundToInt()}", "%"), Fact("Came back", d.usual?.let { "%.2f".format(Locale.US, Units.d(m.back / it * 100)) } ?: "–", Units.dU), Fact("Strongest", "${m.p.maxOf { -it.kw }.roundToInt()}", "kW"))
+        if (m.launch) { val best = d.best.first; facts(c, timed(m, true), timed(m, false), Fact("Your best to ${if (Units.mi) 30 else 50}", best?.let { f(it) } ?: "–", "s", note = "Of all your recorded drives")) }
+        else facts(c, Fact("Braking energy saved", "${m.score.roundToInt()}", "%", note = "Went back into the battery (estimate)"), Fact("Range won back", d.usual?.let { "%.2f".format(Locale.US, Units.d(m.back / it * 100)) } ?: "–", Units.dU, note = "From this one stop"), Fact("Strongest regen", "${m.p.maxOf { -it.kw }.roundToInt()}", "kW", note = "The most it took back at once"))
     }
 
     companion object {
         const val DRIVE = 0; const val TRIP = 1; const val SINCE = 2; const val ENERGY = 3; const val REPLAY = 4; const val BATTERY = 5; const val CAR = 6; const val CHARGE = 7
+        private const val CORNER_W = 300f; private const val CORNER_H = 165f
         private val LAYERS = listOf("shadow", "pack0", "pack1", "ghost")
         private val GLASS = setOf(SINCE, BATTERY, CHARGE)
         private const val FRONT = 0f; private const val BEHIND = 96f; private const val TOP = 132f; private const val FRAMES = 133

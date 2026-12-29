@@ -65,7 +65,7 @@ enum class Page(val title: String, val tint: Color, val glow: Float, val top: Fl
     HEALTH("Health", Green, .28f, 8f, "battery"),
     CARE("Maintenance", Amber, .27f, 8f, "service"),
     /** What Live shows while you drive. */
-    DRIVE("Live", Blue, .30f, 122f, "drive"),
+    DRIVE("Live", Blue, .30f),
     CHARGE("Charging", Green, .34f, -18f, "charge"),
     TYRES("Tyres", Amber, .27f, 10f, "tyres"),
     SETUP("Settings", Color(0xFF9FB6D4), .14f),
@@ -78,7 +78,7 @@ val LocalTint = compositionLocalOf { Page.HOME.tint }
 val LocalStage = compositionLocalOf<Stage?> { null }
 
 private const val W = 680f; private const val H = 697f
-private val LENGTH = mapOf("charge" to 30, "battery" to 32, "tyres" to 36, "service" to 30, "drive" to 32)
+private val LENGTH = mapOf("charge" to 30, "battery" to 32, "tyres" to 36, "service" to 30)
 private val LOOP = mapOf("charge" to ("cl" to 24), "battery" to ("bl" to 16)) // what runs once the camera has arrived
 
 /**
@@ -90,7 +90,6 @@ class Stage(private val still: Boolean) {
     /** Really charging now: only then is the cable drawn. */
     var plugged by mutableStateOf(false)
     var dc by mutableStateOf(false)
-    var kmh by mutableStateOf<Double?>(null)
     /** Something covers the page (a trip, a service visit): no car. */
     var covered by mutableStateOf(false)
     /** How far the page has scrolled, dp. The car goes with it, slower, and fades. */
@@ -101,17 +100,11 @@ class Stage(private val still: Boolean) {
     var gone by mutableFloatStateOf(0f); private set // 0 on stage, 1 left
 
     private var seq = "charge"; private var pos = 0f; private var v = 0f; private var vy = 0f; private var loop = 0f
-    private var turn = 0f; private var vTurn = 0f; private var held = false
-    private var kick by mutableIntStateOf(0)
 
     private fun want() = if (covered) null else if (page == Page.CHARGE && !plugged) "battery" else page.seq
-    private fun away() = covered || page == Page.TRIPS || page == Page.SETUP || page == Page.DESIGNER
+    private fun away() = covered || page == Page.HOME || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.DESIGNER
     private val outOfSight get() = scroll > 260
-    fun inputs() = listOf(page, plugged, dc, covered, outOfSight, kick)
-
-    fun hold() { held = true; vTurn = 0f; kick++ }
-    fun drag(frames: Float) { turn += frames; kick++ }
-    fun letGo(framesPerSecond: Float) { held = false; vTurn = framesPerSecond.coerceIn(-90f, 90f); kick++ }
+    fun inputs() = listOf(page, plugged, dc, covered, outOfSight)
 
     /** Moves everything on by [dt] seconds; false once it has all come to rest. */
     fun step(dt: Float): Boolean {
@@ -119,19 +112,10 @@ class Stage(private val still: Boolean) {
         if (want != null && seq != want && pos < .5f) { seq = want; pos = 0f; v = 0f }
         val end = LENGTH.getValue(seq).toFloat()
         val goal = if (want == seq) end else 0f
-        val straight = Math.round(turn / 60) * 60f
         val top = page.top
-        if (still) { pos = goal; turn = straight; y = top; gone = if (away()) 1f else 0f }
-        // turn back to face front before the camera leaves; at home it coasts from your finger and stays where you left it
-        if (!held) {
-            if (want != null || away()) { vTurn += ((straight - turn) * 260 - vTurn * 30) * dt; turn += vTurn * dt }
-            else { turn += vTurn * dt; vTurn *= exp(-dt * 2.6f); if (abs(vTurn) < .4f) vTurn = 0f }
-        }
-        val front = abs(turn - straight) < .7f
-        if (front || goal == 0f) {
-            val k = if (want == seq || want == null) 34f else 120f
-            v += ((goal - pos) * k - v * 2 * sqrt(k) * .94f) * dt; pos = (pos + v * dt).coerceIn(0f, end)
-        }
+        if (still) { pos = goal; y = top; gone = if (away()) 1f else 0f }
+        val k = if (want == seq || want == null) 34f else 120f
+        v += ((goal - pos) * k - v * 2 * sqrt(k) * .94f) * dt; pos = (pos + v * dt).coerceIn(0f, end)
         vy += ((top - y) * 60 - vy * 14.5f) * dt; y += vy * dt
         val g = if (away()) 1f else 0f
         gone += (g - gone) * minOf(1f, dt * 9)
@@ -141,11 +125,10 @@ class Stage(private val still: Boolean) {
         frame = when {
             running != null -> running.first + two(loop.toInt())
             i > 0 -> seq + two(i)
-            else -> (if (plugged) "plug" else "turn") + two(((-turn).roundToInt() % 60 + 60) % 60)
+            else -> if (plugged) "plug00" else "turn00"
         }
-        val rest = abs(goal - pos) < .05f && abs(v) < .05f && abs(top - y) < .1f && abs(vy) < .1f && abs(g - gone) < .004f &&
-            (vTurn == 0f || (want != null || away()) && abs(straight - turn) < .01f)
-        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g; if (want != null || away()) { turn = straight; vTurn = 0f } }
+        val rest = abs(goal - pos) < .05f && abs(v) < .05f && abs(top - y) < .1f && abs(vy) < .1f && abs(g - gone) < .004f
+        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g }
         return !rest || running != null
     }
 
@@ -177,7 +160,7 @@ private class Frames(private val ctx: Context) {
     }
 }
 
-/** The studio light, the road while driving, and the car. Sits behind the page; [inset] is the status bar's height. */
+/** The studio light and the car. Sits behind the page; [inset] is the status bar's height. */
 @Composable
 fun StageView(stage: Stage, still: Boolean, inset: Dp) {
     val ctx = LocalContext.current
@@ -189,7 +172,6 @@ fun StageView(stage: Stage, still: Boolean, inset: Dp) {
             val c = Offset(size.width / 2, size.height * .34f); val r = size.height * .62f
             scale(size.width * 1.2f / r, 1f, c) { drawCircle(Brush.radialGradient(0f to tint.copy(alpha = glow), .72f to Color.Transparent, center = c, radius = r), r, c) }
         }
-        if (p == Page.DRIVE) Road(stage, still)
         val frames = remember { Frames(ctx) }
         var img by remember { mutableStateOf(frames.load("turn00")) }
         if (still) img = remember(stage.frame) { frames.load(stage.frame) }
@@ -207,39 +189,6 @@ fun StageView(stage: Stage, still: Boolean, inset: Dp) {
             drawImage(img, dstSize = IntSize(size.width.toInt(), size.height.toInt()), colorFilter = if (blue) toBlue else null, filterQuality = FilterQuality.Medium)
         }
     }
-}
-
-/** Lane marks running towards you at the car's real speed. */
-@Composable
-private fun Road(stage: Stage, still: Boolean) {
-    var at by remember { mutableFloatStateOf(.3f) }
-    val moving = !still && (stage.kmh ?: 0.0) > 1 && stage.scroll < 260
-    if (moving) LaunchedEffect(stage) {
-        var last = withFrameNanos { it }
-        while (true) withFrameNanos { now -> at = (at + ((now - last) / 1e9f).coerceAtMost(.033f) * ((stage.kmh ?: 0.0) / 3.6 / 9).toFloat()) % 1f; last = now }
-    }
-    val show by animateFloatAsState(1f, label = "road")
-    Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = show * (1 - stage.scroll / 260).coerceIn(0f, 1f) }) { road(at) }
-}
-
-private fun DrawScope.road(at: Float) {
-    val vx = size.width / 2; val vy = 40.dp.toPx(); val u = 520.dp.toPx() // horizon, and how fast things grow coming closer
-    fun strip(x: Float, z0: Float, z1: Float, w: Float, a: Float) {
-        fun px(o: Float, z: Float) = vx + (x + o) * u / z
-        fun py(z: Float) = vy + u / z
-        drawPath(Path().apply { moveTo(px(-w, z0), py(z0)); lineTo(px(w, z0), py(z0)); lineTo(px(w, z1), py(z1)); lineTo(px(-w, z1), py(z1)); close() }, Color(0xFFA9C4F2).copy(alpha = a))
-    }
-    for (side in listOf(-1f, 1f)) {
-        for (i in 0..7) { val z = .9f + (i + 1 - at) * 1.1f; strip(side * .42f, z, z + .5f, .022f, (.75f - z * .075f).coerceIn(0f, .75f)) }
-        strip(side * 1.05f, 1f, 12f, .012f, .22f)
-    }
-}
-
-/** Where your finger turns the car. */
-fun Modifier.turnsCar(stage: Stage?) = if (stage == null) this else pointerInput(stage) {
-    val per = 6.5.dp.toPx(); val vt = VelocityTracker()
-    detectHorizontalDragGestures(onDragStart = { vt.resetTracking(); stage.hold() }, onDragCancel = { stage.letGo(0f) },
-        onDragEnd = { stage.letGo(vt.calculateVelocity().x / per) }) { ch, dx -> ch.consume(); vt.addPosition(ch.uptimeMillis, ch.position); stage.drag(dx / per) }
 }
 
 /** Tells the car how far this page has scrolled. */

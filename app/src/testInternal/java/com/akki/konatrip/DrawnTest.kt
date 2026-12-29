@@ -44,6 +44,11 @@ class DrawnTest {
 
     @Test fun pages() { (0..6).forEach { shot("page$it", it, drive) } }
     @Test fun night() { (0..6).forEach { shot("night$it", it, drive, dark = true) } }
+    /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons. */
+    @Test fun kona() { (0..6).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona7", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona8", CarArt.DRIVE, brake, 1055, 505)
+        for (n in (0..8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
+            assertTrue("$n: page buttons", ((b.width - 285 * z).toInt() until b.width step 2).all { x -> (0 until (160 * z).toInt() step 2).all { y -> b.getPixel(x, y) == bg } }) } }
+    private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged, moves, 3.9 to 8.1) }
     @Test fun wide() { (0..6).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("wide7", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun replay() {
         val still = CarFacts.of(Snap(car.copy(current = 2.0), LiveState(running = true, recording = true, car = car.copy(current = 2.0), trip = trips[0], kmh = 0.0), trips, null), .9, emptyList(), false, logged, moves, 3.9 to 8.1)

@@ -125,7 +125,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) || (AutoStart.car(ctx) != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION))) askLocation() }
     }
     val shown = if (page == Page.HOME && live.recording) Page.DRIVE else page // Live turns into the drive when you set off
-    stage.page = shown; stage.plugged = live.charge != null; stage.dc = live.charge?.dc == true; stage.kmh = live.kmh.takeIf { live.recording }
+    stage.page = shown; stage.plugged = live.charge != null; stage.dc = live.charge?.dc == true
     if (still) stage.step(0f)
     else LaunchedEffect(stage) { stage.run() }
     val inset = WindowInsets.systemBars.asPaddingValues()

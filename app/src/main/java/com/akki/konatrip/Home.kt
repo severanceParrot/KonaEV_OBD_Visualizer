@@ -1,5 +1,6 @@
 package com.akki.konatrip
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.geometry.CornerRadius
@@ -132,8 +133,7 @@ fun agoFmt(t: Long): String {
 fun sohVerdict(soh: Double?) = when { soh == null -> "–"; soh >= 95 -> "Excellent"; soh >= 88 -> "Good"; soh >= 80 -> "Fair"; else -> "Worn" }
 
 /**
- * Live: the car, how far it goes and why, anything that needs you, and every reading the car sends, live or as last read.
- * The car itself is drawn by [Stage] behind this.
+ * Live: how far the car goes and why, anything that needs you, and every reading the car sends, live or as last read.
  */
 @Composable
 fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, LiveState>> = emptyList(), open: (TripSummary) -> Unit = {}, go: (Page) -> Unit) {
@@ -175,11 +175,11 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, past: List<Pair<Long, 
             RoundButton(Icons24.PLUG, when { !s.running -> "Connect to the car"; else -> "Disconnect from the car" }, if (!s.running) null else if (s.car.socBms != null) Green else Amber, connect)
             Spacer(Modifier.width(56.dp)) // the settings button, which every tab has, sits here
         }
-        Spacer(Modifier.fillMaxWidth().height(254.dp).turnsCar(LocalStage.current).semantics { contentDescription = "Your Kona. Drag to turn it" })
-
         RangeCard(snap, s.charge != null)
         s.charge?.let { NowCard(Icons24.BOLT, if (it.dc) Blue else Green, "${f(-(s.car.powerKw ?: 0.0))} kW", "${f(it.kwh)} kWh added") { go(Page.CHARGE) } }
         alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub, setup = to == Page.SETUP) { go(to) } }
+
+        if (s.charge == null) LastCharge { go(Page.CHARGE) }
 
         val connected = s.running && s.car.socBms != null
         val pins = remember { Dash.phone(ctx) }
@@ -308,6 +308,25 @@ fun Figure(value: String, unit: String, sub: String) = Column {
         Text(unit, color = Soft, fontSize = 18.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     }
     Text(sub, color = Soft, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2)
+}
+
+/** The last charge and what it cost, or a button to say so. */
+@Composable
+private fun LastCharge(onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    var edits by remember { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf(false) }
+    val c = remember(edits) { ChargeLog.last(ctx) } ?: return
+    if (editing) EditCharge(c, { editing = false }) { ChargeLog.update(ctx, it); editing = false; edits++ }
+    Section("Last charge")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(c.tint, .22f)).clickable(onClickLabel = "All charges", onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ico(Icons24.BOLT, c.tint, 28.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Text("${c.socFrom.roundToInt()}% to ${c.socTo.roundToInt()}%", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("${f(c.kwh)} kWh, ${agoFmt(c.end)}", color = Soft, fontSize = 14.sp)
+        }
+        CostChip(c) { editing = true }
+    }
 }
 
 /** The last drive with its route. */
