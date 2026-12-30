@@ -58,7 +58,7 @@ data class ChargeSession(
     val peakKw: Double?, val live: Boolean,
     val price: Double? = null, val place: String? = null, // typed in by the driver, e.g. at a public fast charger
 ) {
-    val dc get() = (peakKw ?: 0.0) > 7.5 // the Kona's onboard AC charger tops out at 7.2 kW
+    val dc get() = (peakKw ?: 0.0) > 7.5 // the Kona's and the Tiago's onboard AC chargers top out at 7.2 kW
     /** Range this charge added, at the driver's usual kWh/100 km. */
     fun rangeKm(per100: Double) = if (per100 > 0) kwh / per100 * 100 else Double.NaN
     val tint get() = if (dc) ChargeBlue else ChargeGreen
@@ -212,14 +212,14 @@ val ChargeBlue = Color(0xFF38BDFF)
  * by [seen]: the battery % went up between two readings without a live session = a charge we didn't see.
  */
 object ChargeLog {
-    private fun file(c: Context) = File(c.filesDir, "charges.csv")
+    private fun file(c: Context) = File(Cars.dir(c), "charges.csv")
 
     /**
      * Readings taken while a charge is watched live, for its curve: one file per stretch the phone was connected,
      * named by that stretch's start, lines t,soc,kW,battMin°,battMax°. A charge merged from several stretches
      * reads all of them; time with the phone away simply has no readings.
      */
-    fun readingsDir(c: Context) = File(c.filesDir, "charge-readings")
+    fun readingsDir(c: Context) = File(Cars.dir(c), "charge-readings")
     class Reading(val t: Long, val soc: Double, val kw: Double, val tMin: Double, val tMax: Double)
     private var recordedAt = 0L
     fun record(c: Context, pieceStart: Long, t: Long, soc: Double, kw: Double, tMin: Int?, tMax: Int?) {
@@ -238,7 +238,7 @@ object ChargeLog {
                     p[3].toDoubleOrNull() ?: Double.NaN, p[4].toDoubleOrNull() ?: Double.NaN)
             }.filter { it.t in s.start..s.end }.sortedBy { it.t }
     }.getOrDefault(emptyList())
-    private fun p(c: Context) = c.getSharedPreferences("charge", Context.MODE_PRIVATE)
+    private fun p(c: Context) = Cars.prefs(c, "charge")
 
     @Synchronized fun list(c: Context): List<ChargeSession> = runCatching {
         file(c).readLines().mapNotNull { l ->

@@ -96,8 +96,8 @@ object Widgets {
 
     val all: List<Widget> = listOf(
         // ---- Car ----
-        Widget("carpic", "Car picture", "Car") { s -> Reading("Kona Electric", "", if (s.ready) "Ready" else null) },
-        Widget("model", "Car model", "Car") { Reading("Kona Electric", "", "${f(CAPACITY_KWH)} kWh battery") },
+        Widget("carpic", "Car picture", "Car") { s -> Reading(Cars.now.title, "", if (s.ready) "Ready" else null) },
+        Widget("model", "Car model", "Car") { Reading(Cars.now.title, "", "${f(CAPACITY_KWH)} kWh battery") },
         Widget("status", "Status", "Car") { s ->
             Reading(when { s.live.charge != null -> "Charging"; s.live.recording -> "Driving"; s.ready -> "Ready"; else -> "Parked" })
         },

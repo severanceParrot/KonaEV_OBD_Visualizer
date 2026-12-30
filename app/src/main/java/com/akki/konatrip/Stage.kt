@@ -68,6 +68,7 @@ enum class Page(val title: String, val tint: Color, val glow: Float, val top: Fl
     /** What Home shows while you drive. */
     DRIVE("Driving", Blue, .30f),
     TYRES("Tyres", Amber, .27f, 10f, "tyres"),
+    CARS("Your car", Color(0xFF9FB6D4), .20f),
     SETUP("Settings", Color(0xFF9FB6D4), .14f),
     DESIGNER("Dashboards", Color(0xFF9FB6D4), .10f),
 }
@@ -102,7 +103,7 @@ class Stage(private val still: Boolean) {
     private var seq = "charge"; private var pos = 0f; private var v = 0f; private var vy = 0f; private var loop = 0f
 
     private fun want() = if (covered) null else if (page == Page.CHARGE && !plugged) "battery" else page.seq
-    private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.DESIGNER
+    private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.CARS || page == Page.DESIGNER
     private val outOfSight get() = scroll > 260
     fun inputs() = listOf(page, plugged, dc, covered, outOfSight)
 
@@ -151,7 +152,7 @@ fun animationsOff(c: Context) = Settings.Global.getFloat(c.contentResolver, Sett
 /** Decodes frames into three bitmaps in turn, so playing them allocates nothing. */
 private class Frames(private val ctx: Context) {
     private val pool = arrayOfNulls<Bitmap>(3); private var next = 0
-    fun load(name: String): ImageBitmap = ctx.assets.open("stage/$name.webp").use { s ->
+    fun load(name: String): ImageBitmap = ctx.assets.open("${Cars.now.stage}/$name.webp").use { s ->
         val bytes = s.readBytes()
         val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = pool[next] }
         val b = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o) }.getOrNull() ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)

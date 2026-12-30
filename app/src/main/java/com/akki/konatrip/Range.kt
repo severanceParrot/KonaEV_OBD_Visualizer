@@ -88,8 +88,8 @@ fun energyUses(s: List<Sample>, t: TripSummary): List<EnergyUse>? {
     )
 }
 
-/** Battery energy to raise the car (1,800 kg with two people) by [m] metres; below 0, what regen returns coming down. Estimate. */
-fun hillKwh(m: Double) = (1_800 * 9.81 * m / 3.6e6).let { if (it > 0) it / 0.9 else it * 0.7 }
+/** Battery energy to raise the car (with two people) by [m] metres; below 0, what regen returns coming down. Estimate. */
+fun hillKwh(m: Double) = (Cars.now.kg * 9.81 * m / 3.6e6).let { if (it > 0) it / 0.9 else it * 0.7 }
 
 /**
  * The part of the tyres' rolling energy that comes from running at [psi] instead of [usual]; above 0 = costs more.

@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            KonaTheme { App() }
+            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME) } }
         }
     }
 }
@@ -119,7 +119,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
     LaunchedEffect(live) { val now = System.currentTimeMillis(); if (live.car.powerKw != null) past += now to live; past.removeAll { it.first < now - PAST } }
     val stage = remember { Stage(still).also { it.page = start } }
     val kept = rememberSaveableStateHolder()
-    fun go(to: Page) { back = if (to == Page.CARE && page == Page.SETUP) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
+    fun go(to: Page) { back = if (page == Page.SETUP && (to == Page.CARE || to == Page.CARS)) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
     BackHandler(page != Page.HOME) { go(back) }
     BackHandler(open != null) { open = null }
     // Ask again on launch if location was turned off (or "all the time" is missing once a car is chosen)
@@ -162,6 +162,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                             Page.TYRES -> TyresScreen(car, savedAt)
                             Page.CARE -> CareScreen(car)
                             Page.SETUP -> SetupScreen(::go)
+                            Page.CARS -> CarsScreen { go(Page.HOME) }
                             Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(tab) }) }
                         }
                     }
@@ -170,7 +171,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             if (open == null && !stage.covered && shown != Page.DESIGNER) {
                 val top = shown in TABS || shown == Page.DRIVE
                 TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
-                if (shown == Page.SETUP) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
+                if (shown == Page.SETUP || shown == Page.CARS) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
                 else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
         }
@@ -252,6 +253,11 @@ fun rememberLocationAsk(): () -> Unit {
 @Composable
 fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Blue, .2f)).clickable(role = Role.Button) { go(Page.CARS) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        CarStill(Modifier.size(56.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("${Cars.now.make} ${Cars.now.title}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("${f(Cars.now.kwh)} kWh battery. Tap to change car") }
+        Ico(Icons24.GO, Soft, 20.dp)
+    }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Ico(Icons24.TOOL, Amber, 28.dp)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Maintenance", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
@@ -294,7 +300,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
             if (car != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION)) askLocation()
         }
         if (car == null) {
-            Note("Pick your car's Bluetooth (the one your phone uses for calls in the Kona). Trips then start by themselves when the phone connects to it, and stop when you leave.")
+            Note("Pick your car's Bluetooth (the one your phone uses for calls in the ${Cars.now.short}). Trips then start by themselves when the phone connects to it, and stop when you leave.")
             OutlinedButton(onClick = { AutoStart.pick(act) { sheet.launch(IntentSenderRequest.Builder(it).build()) } }) { Text("Choose your car") }
         } else {
             Note("Starts by itself when your phone connects to $car, and stops when it disconnects.")
@@ -349,10 +355,11 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
+    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the ${f(Cars.now.kwh)} kWh ${Cars.now.title} · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
-    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app. Typeface: Figtree, SIL Open Font License.")
-    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("3D model on Sketchfab", color = Dim) }
+    Note("3D models on Sketchfab, licensed CC BY 4.0 and rendered for this app: \"2019 Hyundai Kona EV\" by tonielpro520, and \"Tata Tiago\" by BHP3D (model and textures by RAY GAMER X), recoloured. Typeface: Figtree, SIL Open Font License.")
+    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("Kona model on Sketchfab", color = Dim) }
+    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/tata-tiago-7ae10b287a184453b19a83ed5b37c007"))) }) { Text("Tiago model on Sketchfab", color = Dim) }
     Spacer(Modifier.height(8.dp))
 }
 

@@ -84,7 +84,7 @@ import kotlinx.coroutines.withContext
 
 /** Last known car state, so the app still shows the car when it's parked and the dongle is asleep. */
 object CarStore {
-    private fun p(c: Context) = c.getSharedPreferences("car", Context.MODE_PRIVATE)
+    private fun p(c: Context) = Cars.prefs(c, "car")
 
     fun save(c: Context, d: CarData) = p(c).edit().apply {
         putLong("t", System.currentTimeMillis())
@@ -92,7 +92,7 @@ object CarStore {
         put("socD", d.socDisplay); put("socB", d.socBms); put("soh", d.soh); put("v", d.voltage); put("aux", d.auxV)
         put("bmin", d.battMinC); put("bmax", d.battMaxC); put("inlet", d.inletC); put("cec", d.cecKwh); put("ced", d.cedKwh)
         put("op", d.opHours); put("odo", d.odoKm); put("in", d.indoorC); put("out", d.outdoorC)
-        put("maxP", d.maxPowerKw); put("maxR", d.maxRegenKw); put("cmax", d.cellMaxV); put("cmin", d.cellMinV)
+        put("maxP", d.maxPowerKw); put("maxR", d.maxRegenKw); put("cmax", d.cellMaxV); put("cmin", d.cellMinV); put("cmaxN", d.cellMaxNo); put("cminN", d.cellMinNo)
         if (d.cells.any { it != null }) putString("cells", d.cells.joinToString(",") { it?.toString() ?: "" })
         if (d.moduleTemps.isNotEmpty()) putString("mods", d.moduleTemps.joinToString(","))
         d.tyres?.let { t -> putString("tyres", t.joinToString(",") { "${it.first}:${it.second}" }) }
@@ -111,7 +111,7 @@ object CarStore {
         return CarData(
             socBms = d("socB"), socDisplay = d("socD"), soh = d("soh"), voltage = d("v"), auxV = d("aux"),
             battMinC = i("bmin"), battMaxC = i("bmax"), inletC = i("inlet"), cecKwh = d("cec"), cedKwh = d("ced"),
-            opHours = d("op"), odoKm = i("odo"), indoorC = d("in"), outdoorC = d("out"), maxPowerKw = d("maxP"), maxRegenKw = d("maxR"), cellMaxV = d("cmax"), cellMinV = d("cmin"),
+            opHours = d("op"), odoKm = i("odo"), indoorC = d("in"), outdoorC = d("out"), maxPowerKw = d("maxP"), maxRegenKw = d("maxR"), cellMaxV = d("cmax"), cellMinV = d("cmin"), cellMaxNo = i("cmaxN"), cellMinNo = i("cminN"),
             cells = p.getString("cells", null)?.split(",")?.map { it.toDoubleOrNull() }?.takeIf { it.size == 96 } ?: List(96) { null },
             moduleTemps = p.getString("mods", "")!!.split(",").mapNotNull { it.toIntOrNull() },
             tyres = p.getString("tyres", null)?.split(",")?.mapNotNull { e ->
@@ -159,7 +159,10 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(8)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text("Kona", fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                Row(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Change car", role = Role.Button) { go(Page.CARS) }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(Cars.now.short, fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                    Spacer(Modifier.width(8.dp)); Ico(Icons24.DOWN, Dim, 20.dp); Spacer(Modifier.width(8.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BatteryIcon(snap.soc, s.charge != null)
                     Text(snap.soc?.let { "${it.roundToInt()}%" } ?: "Not read yet", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(start = 8.dp))
@@ -415,10 +418,10 @@ private val TILE_H = 112.dp
 
 /** The car standing still: for tiles and small previews. */
 @Composable
-fun CarStill(modifier: Modifier) {
+fun CarStill(modifier: Modifier, car: CarModel = Cars.now) {
     val ctx = LocalContext.current
-    val img = remember { ctx.assets.open("stage/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
-    Image(img, "Kona", modifier, contentScale = ContentScale.Fit)
+    val img = remember(car) { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
+    Image(img, car.short, modifier, contentScale = ContentScale.Fit)
 }
 
 private fun groupTint(g: String) = when (g) { "Battery", "Charging" -> Green; "Tyres", "Temperatures" -> Amber; in Widgets.SCOPES -> Blue; else -> Page.HOME.tint }

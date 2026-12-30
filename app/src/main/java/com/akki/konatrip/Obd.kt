@@ -20,6 +20,7 @@ data class CarData(
     val odoKm: Int? = null, val indoorC: Double? = null, val outdoorC: Double? = null,
     val rpm: Int? = null, // drive motor
     val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR; psi is NaN for a wheel not read yet
+    val cellMaxNo: Int? = null, val cellMinNo: Int? = null, // which cell is highest and lowest, on cars that send only those two
 ) {
     val powerKw get() = if (voltage != null && current != null) voltage * current / 1000 else null
 
@@ -29,7 +30,7 @@ data class CarData(
         maxRegenKw ?: o.maxRegenKw, maxPowerKw ?: o.maxPowerKw, battMinC ?: o.battMinC, battMaxC ?: o.battMaxC,
         moduleTemps.ifEmpty { o.moduleTemps }, inletC ?: o.inletC, cellMaxV ?: o.cellMaxV, cellMinV ?: o.cellMinV,
         cells.mapIndexed { i, v -> v ?: o.cells.getOrNull(i) }, auxV ?: o.auxV, cecKwh ?: o.cecKwh, cedKwh ?: o.cedKwh,
-        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, wheels(tyres, o.tyres),
+        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, wheels(tyres, o.tyres), cellMaxNo ?: o.cellMaxNo, cellMinNo ?: o.cellMinNo,
     )
 }
 
@@ -39,7 +40,8 @@ fun psiOf(v: Double) = if (v < 5) Double.NaN else v
 fun wheels(new: List<Pair<Double, Int>>?, old: List<Pair<Double, Int>>?) =
     if (new == null) old else new.mapIndexed { i, t -> if (t.first.isNaN()) old?.getOrNull(i) ?: t else t }
 
-data class Req(val hdr: String, val pid: String)
+/** [rx] = the address that answers, where the adapter can't work it out itself. */
+data class Req(val hdr: String, val pid: String, val rx: String? = null)
 
 object Elm {
     /** Joins an ELM327 reply (single frame, or ISO-TP "0:..","1:.." lines) into bytes. Null on NO DATA / errors. */
@@ -67,9 +69,9 @@ object Elm {
  * GUESS: byte offsets come from community PID tables (evDash / JejuSoul). Index = data byte after the
  * 3-byte "62 xx xx" header. Check against Setup > Share debug data if a value looks wrong.
  */
-object Kona {
-    val FAST = Req("7E4", "220101")
-    val SLOW = listOf(
+object Kona : Decoder {
+    override val fast = listOf(Req("7E4", "220101"))
+    override val slow = listOf(
         Req("7E4", "220105"), Req("7E4", "220102"), Req("7E4", "220103"), Req("7E4", "220104"),
         Req("7B3", "220100"), Req("7C6", "22B002"), Req("7A0", "22C00B"),
         // PROBES, not decoded: climate (7B3) and motor/12 V (7E2) data, logged raw in Share debug data to look for
@@ -77,7 +79,7 @@ object Kona {
         Req("7B3", "220101"), Req("7B3", "220102"), Req("7E2", "2101"), Req("7E2", "2102"),
     )
 
-    fun apply(d: CarData, pid: String, r: ByteArray): CarData {
+    override fun apply(d: CarData, pid: String, r: ByteArray): CarData {
         fun u(i: Int) = r[3 + i].toInt() and 0xFF
         fun s(i: Int) = r[3 + i].toInt()
         fun u16(i: Int) = (u(i) shl 8) or u(i + 1)
@@ -133,7 +135,7 @@ class ElmLink private constructor(private val sock: BluetoothSocket) : Closeable
 
     /** Returns raw reply and the decoded bytes if it is a valid positive answer to [q]. */
     fun query(q: Req): Pair<String, ByteArray?> {
-        if (q.hdr != hdr) { cmd("ATSH${q.hdr}"); hdr = q.hdr }
+        if (q.hdr != hdr) { cmd("ATSH${q.hdr}"); q.rx?.let { cmd("ATCRA$it") }; hdr = q.hdr }
         val raw = cmd(q.pid)
         val b = Elm.parse(raw)
         val ok = b != null && b.size > 3 && b[0] == 0x62.toByte() &&
