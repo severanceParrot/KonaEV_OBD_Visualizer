@@ -45,4 +45,19 @@ class CarsTest {
         Cars.choose(ctx, CarModel.KONA39)
         assertEquals(50.0, CarStore.load(ctx).socDisplay!!, 1e-6); assertEquals("KONA", Prefs.dongle(ctx)); assertEquals(1, ChargeLog.list(ctx).size)
     }
+
+    /** Each car is offered what it sends and keeps its own dashboard. */
+    @Test fun widgetsFollowTheCar() {
+        val kona = Widgets.offered.map { it.id }; assertEquals(Widgets.all.size, kona.size); Dash.setPhone(ctx, listOf("tyres:w", "cabin"))
+        Cars.choose(ctx, CarModel.TIAGO24)
+        try {
+            val gone = kona - Widgets.offered.map { it.id }.toSet(); assertEquals(setOf("cellmap", "cycles", "outside", "cabin", "tyres", "tyretemps", "tyre0", "tyre1", "tyre2", "tyre3"), gone.toSet())
+            assertTrue(Dash.phone(ctx).all { t -> Widgets.offered.any { it.id == Dash.id(t) } }); Dash.setPhone(ctx, listOf("cells"))
+            // with everything a Tiago sends, nothing it is offered about the car itself stays empty
+            val t = CarData(socBms = 74.5, socDisplay = 74.5, soh = 97.0, voltage = 329.0, current = 24.0, battMinC = 29, battMaxC = 31, inletC = 28, cellMinV = 3.281, cellMaxV = 3.292, odoKm = 18234, auxV = 13.6)
+            val s = Snap(t, LiveState(running = true, car = t), emptyList(), null)
+            Widgets.offered.filter { it.group in listOf("Car", "Battery", "Temperatures") }.forEach { w -> assertTrue(w.id, w.read(s).value.trim('–', ' ').isNotEmpty()) }
+        } finally { Cars.choose(ctx, CarModel.KONA39) }
+        assertEquals(listOf("tyres:w", "cabin"), Dash.phone(ctx))
+    }
 }

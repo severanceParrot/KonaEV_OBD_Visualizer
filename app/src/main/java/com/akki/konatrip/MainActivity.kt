@@ -326,9 +326,9 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
             TextButton(onClick = { AutoStart.forget(ctx); car = null }) { Text("Turn off", color = Dim) }
         }
     }
-    Panel("Dashboards") {
-        Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
-        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
+    Panel("Dashboard") {
+        Note("Choose the widgets on Home, their size and their order." + if (remember { Cars.now.drawn(ctx) }) "" else " And the readings on each Android Auto page.")
+        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboard") }
     }
     if (remember { Cars.now.drawn(ctx) }) { ScreensPanel(); LooksPanel() }
     UnitsPanel()

@@ -88,7 +88,7 @@ class DrawnTest {
         shot("tiago/charge0", CarArt.CHARGE, on, 1055, 505); shot("tiago/charge1", CarArt.CHARGE, on, 1055, 505, plain = true); Prefs.LOOKS.forEachIndexed { i, n -> shot("tiago/look$i", CarArt.COCKPIT, d, 1055, 505, look = n) }
         val b = Bitmap.createBitmap(1055, 505, Bitmap.Config.ARGB_8888); val art = CarArt(ctx.assets, wait = true); var t = 0f; while (t < 9f) { if (t in 6f..6.05f) art.tap(); art.draw(Canvas(b), Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, d, true, now = 51.0 to 52.0); t += .1f }
         File("build/outputs/drawn/tiago/xray.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    } finally { Cars.choose(ctx, CarModel.KONA39) } }
+    } finally { Cars.choose(ctx, CarModel.KONA39); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() } } // no screen here passes the change on; the next screen test would wait for it for ever
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)

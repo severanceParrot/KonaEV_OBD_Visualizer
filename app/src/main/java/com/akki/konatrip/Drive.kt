@@ -60,7 +60,7 @@ fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = 
     }
     PowerPanel(s.car.powerKw)
     snap.rangeWhy?.let { Chip(it, if ("−" in it) Amber else Green, big = true) }
-    MyReadings((DRIVING + pins).distinctBy(Dash::id), snap, trips)
+    MyReadings((DRIVING + pins).distinctBy(Dash::id), snap)
     LiveGraph(past)
     AllReadings(car, pins.map(Dash::id).toSet())
 }

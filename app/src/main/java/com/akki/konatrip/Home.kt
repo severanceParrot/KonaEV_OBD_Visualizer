@@ -1,6 +1,9 @@
 package com.akki.konatrip
 
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -194,7 +197,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
         if (savedAt == 0L && !s.running) return@Column
         val pins = remember { Dash.phone(ctx) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) { Box(Modifier.weight(1f)) { Section("Your car") }; TextButton({ go(Page.DESIGNER) }) { Text("Change", color = Soft) } }
-        MyReadings(pins, snap, trips)
+        MyReadings(pins, snap)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).clickable(role = Role.Button) { every = !every }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (every) "Hide the other readings" else "Every reading the car sends", color = Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Ico(if (every) Icons24.UP else Icons24.DOWN, Soft, 18.dp)
         }
@@ -383,37 +386,30 @@ fun EfficiencyCard(trips: List<TripSummary>) {
     }
 }
 
-/** The readings you picked in the designer, two to a row unless placed full width. */
+/** The readings you picked in the designer, evenly spaced, two to a row unless full width. */
 @Composable
-fun MyReadings(ids: List<String>, snap: Snap, trips: List<TripSummary>, modifier: Modifier = Modifier) =
-    Column(modifier) { remember(ids) { Dash.rows(ids) }.forEach { DashRow(it, snap, trips) } }
-
-/** One row of your readings: a big section, a full width reading, or two halves. [still] skips the opening ripple (thumbnails). */
-@Composable
-fun DashRow(row: Dash.Line, snap: Snap, trips: List<TripSummary>, still: Boolean = false) {
-    val car = snap.car
-    val full = row.full?.let { Widgets.get(it) }
-    when (full?.id) {
-        null -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(row.left, row.right).forEach { id -> Widgets.get(id ?: "")?.let { WidgetCell(it, snap, false, still, Modifier.weight(1f)) } ?: Spacer(Modifier.weight(1f)) }
-        }
-        "cellmap" -> Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Green)).padding(16.dp)) {
-            Text("Cell map", color = Soft, fontSize = 13.sp)
-            if (car.cells.count { it != null } >= 10) { Spacer(Modifier.height(8.dp)); CellMap(car.cells, ripple = !still) }
-            else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        }
-        else -> WidgetCell(full, snap, true, still, Modifier.padding(vertical = 8.dp).fillMaxWidth())
-    }
+fun MyReadings(ids: List<String>, snap: Snap, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(GAP)) {
+    val flow = remember(ids) { Dash.flow(ids) }; var i = 0
+    while (i < flow.size) { val n = if (flow[i].second) 1 else 2
+        Row(horizontalArrangement = Arrangement.spacedBy(GAP)) { flow.subList(i, i + n).forEach { (id, wide) -> WidgetCell(Widgets.get(id)!!, snap, wide, modifier = Modifier.weight(1f)) } }; i += n }
 }
+
+/** Between widgets, across and down. */
+val GAP = 12.dp
 
 /** One reading on its own: a tile, or the car's picture. [wide] = full width, bigger type. */
 @Composable
 fun WidgetCell(w: Widget, snap: Snap, wide: Boolean, still: Boolean = false, modifier: Modifier = Modifier) {
+    if (w.id == "cellmap") return Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Green)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(w.label, color = Dim, fontSize = 13.sp)
+        if (snap.car.cells.count { it != null } >= 10) { Spacer(Modifier.height(12.dp)); CellMap(snap.car.cells, ripple = !still) }
+        else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+    }
     if (w.id != "carpic") return DashTile(w, w.read(snap), modifier, wide)
     val r = w.read(snap)
-    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(16.dp)).background(CardC).padding(top = 8.dp, bottom = 8.dp)) {
-        Text(if (snap.ready) "READY" else r.value, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        CarStill(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp))
+    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(if (snap.ready) "Ready" else r.value, color = Dim, fontSize = 13.sp, maxLines = 1)
+        CarStill(Modifier.fillMaxWidth().weight(1f).graphicsLayer { scaleX = 1.8f; scaleY = 1.8f }) // the picture has room round the car
     }
 }
 
@@ -430,21 +426,17 @@ fun CarStill(modifier: Modifier, car: CarModel = Cars.now) {
 
 private fun groupTint(g: String) = when (g) { "Battery", "Charging" -> Green; "Tyres", "Temperatures" -> Amber; in Widgets.SCOPES -> Blue; else -> Page.HOME.tint }
 
-/** One reading as a phone tile: label, value with unit, a level line if it has one, and a line under it. */
+/** One reading as a phone tile, everything centred: what it is on top, the value in the very middle, and a level line or a few words at the foot. */
 @Composable
-fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean = false) = Column(
-    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.SpaceBetween,
+fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean = false) = Box(
+    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(horizontal = 14.dp, vertical = 12.dp),
 ) {
-    Text(w.label, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Row(verticalAlignment = Alignment.Bottom) {
-        val big = if (wide) 44.sp else 30.sp
-        Text(r.value, color = if (r.warn) Amber else Ink, fontSize = if (r.value.length > 9) big * 0.66f else if (r.value.length > 6) big * 0.8f else big,
-            fontWeight = FontWeight.Light, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-        if (r.unit.isNotEmpty()) Text(" ${r.unit}", color = Dim, fontSize = if (wide) 15.sp else 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = if (wide) 8.dp else 4.dp))
-    }
-    r.bar?.let { LightStrip(it * 100, false) }
-    Text(r.sub ?: " ", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(w.label, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopCenter))
+    val none = r.value.all { it == '–' }; val size = (if (wide) 44.sp else 32.sp) * (if (r.value.length > 9) .62f else if (r.value.length > 6) .8f else 1f)
+    Text(buildAnnotatedString { append(if (none) "–" else r.value); if (r.unit.isNotEmpty() && !none) withStyle(SpanStyle(color = Dim, fontSize = if (wide) 16.sp else 13.sp, fontWeight = FontWeight.Normal)) { append("\u00A0" + r.unit) } },
+        color = if (r.warn) Amber else Ink, fontSize = size, fontWeight = FontWeight.Medium, letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center))
+    if (r.bar != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(if (wide) .7f else .85f)) { LightStrip(r.bar * 100, false) }
+    else (if (none && w.group in listOf("Car", "Battery", "Temperatures", "Tyres")) "Not read yet" else r.sub)?.let { Text(it, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomCenter)) }
 }
 
 /** Battery level as a thin line of light; a slow shimmer runs along it while charging. */
