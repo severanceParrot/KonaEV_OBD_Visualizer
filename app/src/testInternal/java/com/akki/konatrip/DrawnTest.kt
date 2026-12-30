@@ -63,15 +63,22 @@ class DrawnTest {
 
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> CarFacts.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
-    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0) {
+    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0, plain: Boolean = false) {
         val b = Bitmap.createBitmap(w, h + bar, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
-        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look); t += .1f }
+        var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look, plain = plain); t += .1f }
         File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
     }
 
     @Test fun pages() { (0..5).forEach { shot("page$it", it, drive) } }
+    /** The choice made in the phone's Settings: kept, in order, never empty, and nothing unknown. */
+    @Test fun choosing() {
+        assertEquals((0..5).toList(), Prefs.screens(ctx)); Prefs.setScreens(ctx, listOf(7, 1, 5)); assertEquals(listOf(7, 1, 5), Prefs.screens(ctx)); assertTrue(CarArt.CHARGE !in Prefs.SCREENS && CarArt.CLASSIC in Prefs.SCREENS)
+        Prefs.setScreens(ctx, listOf(6, 99, 2, 2)); assertEquals(listOf(2), Prefs.screens(ctx)); Prefs.setScreens(ctx, emptyList()); assertEquals((0..5).toList(), Prefs.screens(ctx))
+        Prefs.SCREENS.keys.forEach { shot("screen$it", it, if (it == 0) scene() else drive, 1055, 505) }; shot("charge0", CarArt.CHARGE, charging(false), 1055, 505); shot("charge1", CarArt.CHARGE, charging(false), 1055, 505, plain = true)
+        shot("classic", CarArt.CLASSIC, brake, 1055, 505, dark = true, bar = 126); shot("classic-split", CarArt.CLASSIC, drive, 520, 620); shot("classic-charge", CarArt.CHARGE, charging(true), 1055, 505, dark = true, bar = 126, plain = true); shot("classic-none", CarArt.CLASSIC, CarFacts())
+    }
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)

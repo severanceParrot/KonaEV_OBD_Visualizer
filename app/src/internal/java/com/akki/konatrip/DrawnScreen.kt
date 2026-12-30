@@ -46,7 +46,8 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var card = Rect() // split screen: our half, widest seen (the buttons may take a bite out of it while they show)
     private val art = CarArt(c.assets)
     private var start = 0L
-    private var page = Prefs.aaPage(c).coerceIn(0, CarArt.TYRES)
+    private var pages = Prefs.screens(c) // the ones chosen on the phone, in that order
+    private var page = Prefs.aaPage(c).takeIf { it in pages } ?: pages[0]
     private var from = page
     private var dir = 1
     private var movedAt = -9f
@@ -102,12 +103,13 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
 
     private fun go(by: Int) {
         if (t - movedAt < 0.35f) return // one swipe gives scroll and fling events; take the first
-        show((page + by).mod(if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE), by)
+        show(open.let { it[(it.indexOf(page) + by).mod(it.size)] }, by)
     }
+    private val open get() = if (charging) pages + CarArt.CHARGE else pages
     private fun show(to: Int, by: Int) {
         if (to == page) return
         from = page; page = to; dir = by; movedAt = t
-        if (to < CarArt.CHARGE) Prefs.setAaPage(carContext, to)
+        if (to != CarArt.CHARGE) Prefs.setAaPage(carContext, to)
     }
 
     // Hosts send drags as scrolls (positive = finger going left) and quick flicks as flings; either turns the page.
@@ -166,7 +168,8 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         look = Prefs.look(carContext) // it can be changed on the phone too
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
-        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.DRIVE, -1) }
+        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(pages[0], -1) }
+        pages = Prefs.screens(carContext); if (page !in open) show(pages[0], -1) // the choice can change while this is open
     }
 
     /** What the last 25 trips and 20 charges say; a second or two of reading. */
@@ -205,6 +208,6 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         val live = TripService.live.value; val on = data.linked // every reading as it comes in, not four times a second
         val now = (if (on) live.car.powerKw else null) to if (on) speedo.of(live.kmh, live.car.rpm) else null
         val canvas = runCatching { sf.lockHardwareCanvas() }.getOrNull() ?: return
-        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, if (charging) CarArt.CHARGE + 1 else CarArt.CHARGE, data, carContext.isDarkMode, now, Prefs.LOOKS[look.mod(Prefs.LOOKS.size)]) } finally { sf.unlockCanvasAndPost(canvas) }
+        try { art.draw(canvas, area, t, page, from, t - movedAt, dir, open.size, data, carContext.isDarkMode, now, Prefs.LOOKS[look.mod(Prefs.LOOKS.size)], open.indexOf(page), Prefs.plainCharge(carContext)) } finally { sf.unlockCanvasAndPost(canvas) }
     }
 }

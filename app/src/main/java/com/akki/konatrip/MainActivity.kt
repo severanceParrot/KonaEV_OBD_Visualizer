@@ -22,6 +22,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.Switch
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -315,7 +319,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
         OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
     }
-    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) LooksPanel()
+    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) { ScreensPanel(); LooksPanel() }
     UnitsPanel()
     Panel("Electricity price") {
         var v by remember { mutableStateOf(f(Prefs.tariff(ctx))) }
@@ -388,6 +392,29 @@ fun UnitsPanel() = Panel("Units") {
             }
         }
         Note((if (Units.eff != Units.Eff.KWH100) "14 kWh/100 km is ${Units.ef(14.0)} ${Units.eU}. " else "") + "Applies here and on the car screen.")
+    }
+}
+
+/** Which pages the drawn car screen has and in what order; internal build only, like the themes. */
+@Composable
+internal fun ScreensPanel() = Panel("Car screens") {
+    val ctx = LocalContext.current; var on by remember { mutableStateOf(Prefs.screens(ctx)) }; var plain by remember { mutableStateOf(Prefs.plainCharge(ctx)) }
+    fun set(v: List<Int>) { on = v; Prefs.setScreens(ctx, v) }
+    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("kona/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
+        m.aspectRatio(528f / 253).clip(RoundedCornerShape(10.dp)).border(if (picked) 3.dp else 0.dp, if (picked) Green else Color.Transparent, RoundedCornerShape(10.dp)))
+    Note("Switch on the screens you want in the car and put them in order. You swipe through them there. Changes show straight away.")
+    (on + (Prefs.SCREENS.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pic("screen$id", Modifier.width(92.dp).alpha(if (i < 0) .45f else 1f), false)
+            Text(name, Modifier.weight(1f), color = if (i < 0) Dim else Ink, fontSize = 15.sp)
+            if (i >= 0) listOf(-1 to "up", 1 to "down").forEach { (by, way) -> val can = i + by in on.indices
+                Text(if (by < 0) "↑" else "↓", Modifier.clip(RoundedCornerShape(50)).clickable(can, "Move $name $way") { set(on.toMutableList().apply { add(i + by, removeAt(i)) }) }.semantics { contentDescription = "Move $name $way" }.padding(horizontal = 9.dp, vertical = 10.dp), color = if (can) Ink else Dim.copy(alpha = .3f), fontSize = 18.sp) }
+            Switch(i >= 0, { set(if (it) on + id else on - id) }, Modifier.semantics { contentDescription = name }, enabled = i < 0 || on.size > 1)
+        } } }
+    Text("While charging", color = Ink, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf("Full-screen light" to false, "Classic" to true).forEach { (name, v) -> Column(Modifier.weight(1f).selectable(plain == v, role = Role.RadioButton) { plain = v; Prefs.setPlainCharge(ctx, v) }) {
+            pic(if (v) "charge1" else "charge0", Modifier.fillMaxWidth(), plain == v); Text(name, Modifier.padding(top = 6.dp), color = if (plain == v) Green else Ink) } }
     }
 }
 

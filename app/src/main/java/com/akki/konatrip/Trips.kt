@@ -324,4 +324,10 @@ object Prefs {
     val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono")
     fun look(c: Context) = p(c).getInt("theme", 0)
     fun setLook(c: Context, v: Int) = p(c).edit().putInt("theme", v).apply()
+    /** The drawn car screen's pages by number (6 is Charging, which comes up by itself), and the ones shown, in order; never none. Pictures: assets kona/screen0.webp… */
+    val SCREENS = mapOf(0 to "Drive, living scene", 7 to "Drive, classic", 1 to "Power and speed", 2 to "This trip", 3 to "Since last charge", 4 to "Battery health", 5 to "Tyres")
+    fun screens(c: Context) = p(c).getString("screens", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it in SCREENS }.distinct().ifEmpty { (0..5).toList() }
+    fun setScreens(c: Context, v: List<Int>) = p(c).edit().putString("screens", v.joinToString(",")).apply()
+    fun plainCharge(c: Context) = p(c).getBoolean("plainCharge", false)
+    fun setPlainCharge(c: Context, v: Boolean) = p(c).edit().putBoolean("plainCharge", v).apply()
 }
