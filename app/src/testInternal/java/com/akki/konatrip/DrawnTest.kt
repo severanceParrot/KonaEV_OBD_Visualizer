@@ -31,8 +31,8 @@ class DrawnTest {
     private val drive = CarFacts.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged)
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> CarFacts.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
-    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0]) {
-        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
+    private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0) {
+        val b = Bitmap.createBitmap(w, h + bar, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
         var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look); t += .1f }
         File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
@@ -52,6 +52,14 @@ class DrawnTest {
 
     @Test fun looks() { Prefs.LOOKS.forEachIndexed { i, n -> shot("look$i", 0, drive, 1055, 505, look = n); shot("look$i-night", 0, drive, 1055, 505, dark = true, look = n); shot("look$i-back", 0, brake, 1055, 505, look = n)
         shot("look$i-start", 0, drive, 1055, 505, at = 1.6f, look = n); shot("look$i-none", 0, CarFacts(), 1055, 505, look = n); shot("look$i-split", 0, drive, 520, 620, look = n) } }
+
+    /** Under Android Auto's floating bar (the bottom fifth of the Kona's screen) the background carries on: no edge where our area ends. */
+    @Test fun underTheBar() { for (dark in listOf(false, true)) { val n = if (dark) "-night" else ""
+        Prefs.LOOKS.forEachIndexed { i, l -> shot("bar$i$n", 0, drive, 1055, 505, dark = dark, look = l, bar = 126); shot("bar$i-back$n", 0, brake, 1055, 505, dark = dark, look = l, bar = 126) }
+        (1..5).forEach { shot("barpage$it$n", it, drive, 1055, 505, dark = dark, bar = 126) }
+        for (f in (0..6).flatMap { listOf("bar$it$n", "bar$it-back$n") } + (1..5).map { "barpage$it$n" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$f.png")
+            fun far(x: Int) = (0..16 step 8).maxOf { s -> kotlin.math.abs((b.getPixel(x, 500) shr s and 255) - (b.getPixel(x, 509) shr s and 255)) }
+            assertTrue(f, (4 until 1055 step 10).count { far(it) < 24 } > 80) } } }
 
     /** The drums rest on a figure and carry each other round. */
     @Test fun drums() {

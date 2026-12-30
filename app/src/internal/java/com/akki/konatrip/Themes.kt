@@ -7,6 +7,8 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -27,6 +29,7 @@ import kotlin.math.sin
 /**
  * The looks the Power and speed page can take, besides Cockpit ([CarArt]). Each has its own lettering, colours and way of moving.
  * Drawn on 1500 × 718 units, the shape Android Auto leaves on the Kona; other shapes get it centred, with the background carried on.
+ * Android Auto's bar floats over what is drawn below the 718, so every background carries on down there; by day the grounds are pale, as the bar is.
  * Colours are 0xRRGGBB. Nothing is drawn in the top right 300 × 165 that has to be read: the page buttons sit there.
  */
 class Themes(private val assets: AssetManager, private val picture: (String) -> Bitmap?) {
@@ -36,7 +39,7 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
     private val faces = HashMap<String, Typeface>()
     private fun face(n: String) = faces.getOrPut(n) { Typeface.createFromAsset(assets, "kona/$n.ttf") }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val txt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG); private val pic = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val path = Path(); private val box = RectF(); private lateinit var c: Canvas; private lateinit var d: Now
+    private val path = Path(); private val box = RectF(); private lateinit var c: Canvas; private lateinit var d: Now; private var roof = 0f // where the screen begins; above 0 when the shape is taller
 
     // what moves by itself: seconds this look has been up, metres of road, and energy moved (counts back while it returns)
     private var name = ""; private var age = 0f; private var clock = 0.0; private var road = 0.0; private var run = 0.0
@@ -48,7 +51,7 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
         c = canvas; d = now; if (look != name || restart) { name = look; age = 0f }
         age += dt; clock += dt; road += now.v * (if (Units.mi) Units.MI else 1.0) / 3.6 * dt; run += (if (now.kw < 0) -1 else 1) * abs(now.kw).toDouble().pow(.8) * dt
         val to = (clock * 60).toInt(); while (tick < to) { tick++; kws[tick % PAST] = now.kw; vs[tick % PAST] = now.v }
-        val s = min(w / W, h / H); c.save(); c.translate((w - W * s) / 2, (h - H * s) / 2); c.scale(s, s)
+        val s = min(w / W, h / H); roof = (H - h / s) / 2; c.save(); c.translate((w - W * s) / 2, (h - H * s) / 2); c.scale(s, s)
         when (look) { "Arcade" -> arcade(); "Lounge" -> lounge(); "Core" -> core(); "Track" -> track(); "Chrono" -> chrono(); else -> classic() }
         c.restore()
     }
@@ -78,6 +81,8 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
     private fun turn(x: Double) = (x - floor(x)).toFloat() // where in its round something is, 0..1
     private fun n(x: Float) = abs(x).roundToInt().toString()
 
+    /** A colour by day and by night. */
+    private fun by(day: Int, night: Int) = if (d.night) night else day
     private val home get() = d.kw < -2
     private val vNow get() = if (d.on) n(d.v) else "–"
     private val kwNow get() = if (d.on) n(d.kw) else "–"
@@ -122,7 +127,7 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
     }
     private fun window(x: Float, y: Float, w: Float, h: Float) { box.set(x, y, x + w, y + h); c.drawRoundRect(box, 10f, 10f, ink(0x0D0C0B)); c.drawRoundRect(box, 10f, 10f, pen(0x4A443B, 3f)) }
     private fun classic() {
-        fill(shade(if (d.night) down(0f, H, 0x15100E, 0x0B0807) else down(0f, H, 0x2B1D18, 0x1A110E))); for (k in -30 until 90) line(-3000f, k * 12 + 3f, 6000f, k * 12 + 3f, 0, 1.5f, .16f)
+        fill(shade(if (d.night) down(0f, H, 0x15100E, 0x0B0807) else down(0f, H, 0xE9D9BC, 0xD9C39B))); for (k in -30 until 90) line(-3000f, k * 12 + 3f, 6000f, k * 12 + 3f, by(0x6B4A22, 0), 1.5f, .16f)
         val boot = if (age < 2.1f) sin(PI.toFloat() * age / 2.1f).pow(2) else 0f // the needles swing once to the end and back
         gauge(352f, 359f, 334f, 0, most, 20, 4, if (Units.mi) "MILES PER HOUR" else "KM PER HOUR", Units.sU, false, 1f); gauge(905f, 432f, 262f, -60, 100, 20, 4, "KILOWATTS", "", true, 1f); gauge(1322f, 520f, 166f, 0, 100, 25, 5, "BATTERY %", "", false, 1.6f)
         val pale = 0xF4EEDF; window(240f, 458f, 224f, 104f); text("TRIP", 254f, 490f, 22f, "drum", pale); text(Units.dU, 450f, 490f, 22f, "drum", pale, 1); drums(254f, 502f, 196f, 48f, 5, d.trip * 10, true)
@@ -141,27 +146,28 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
             poly(ink(color, al), *FloatArray(12) { i -> val along = u[i / 2 * 2]; val off = u[i / 2 * 2 + 1]; val px = bx + if (up) off else along; val py = by + if (up) along else off; if (i % 2 == 0) x + k * w * 1.36f + px + (h - py) * .1f else y + py }) }
     }
     private fun arcade() {
-        val kw = d.kw; val back = home; val teal = 0x3FF0D0; val green = 0x46F07A; val amber = 0xFFB52E; val red = 0xFF2F3A; val e = cut(abs(kw) / if (back) 60 else 100); val count = 46; val zero = 14; fill(ink(0x040606))
+        val kw = d.kw; val back = home; val ground = by(0xDCE6DC, 0x040606); val teal = by(0x0B5B52, 0x3FF0D0); val green = by(0x137A35, 0x46F07A); val amber = by(0xA95400, 0xFFB52E); val red = by(0xC4121F, 0xFF2F3A); val orange = by(0xC24400, 0xFF7A1F); // by day a printed panel, by night a glowing one
+         val e = cut(abs(kw) / if (back) 60 else 100); val count = 46; val zero = 14; fill(ink(ground))
         // starting up: every lamp lights, the bar sweeps out and back, the car is drawn while it turns
         val boot = age / 2.3f; val on = boot < 1; val out = if (on) sin(PI.toFloat() * cut(boot / .8f)) else 0f; fun heat(v: Float) = blend(amber, red, (v - 30) / 60)
-        val hot = if (back) green else heat(kw); val floor = if (back) blend(teal, green, e) else blend(teal, 0xFF7A1F, cut((kw - 25) / 60) * .9f)
+        val hot = if (back) green else heat(kw); val floor = if (back) blend(teal, green, e) else blend(teal, orange, cut((kw - 25) / 60) * .9f)
         val hz = 452f; val vx = 1010f; val go = turn(road * .24); fun y(z: Float) = hz + (H - hz) / z
         fun x(q: Float, z: Float) = vx + q / z
-        for (k in -14..14) line(x(k * 330f, 9f), y(9f), x(k * 330f, 1f), H, floor, 2f, .24f)
-        for (k in 0 until 12) { val z = k + 1 - go; if (z > .8f) line(-600f, y(z), W + 600, y(z), floor, 2 + 2 / z, .08f + .42f / z) }
+        for (k in -14..14) line(x(k * 330f, 9f), y(9f), x(k * 330f, .5f), y(.5f), floor, 2f, .24f)
+        for (k in 0 until 12) { val z = k + 1 - go; if (z > .5f) line(-600f, y(z), W + 600, y(z), floor, 2 + 2 / z, .08f + .42f / z) }
         // the last ten seconds of power stand on the horizon like a city
         val part = tick % 15; for (j in 0 until 40) { val v = kwAgo(j * 15 + part); val high = 3 + abs(v) * .56f; val u = (j + part / 15f) * 13.4f; for (m in intArrayOf(-1, 1)) { val bx = vx + m * (118 + u); if (bx > 540 && bx < W) c.drawRect(bx - 4.5f, hz - high, bx + 4.5f, hz, ink(if (v < 0) green else heat(v), .75f * (1 - j / 44f))) } }
         line(-600f, hz, W + 600, hz, floor, 3f, .6f)
         // light running along both sides of the car: away under power, home when slowing
         if (abs(kw) > 4) for (m in intArrayOf(-1, 1)) for (k in 0 until 5) { val u = turn(k / 5.0 + run / 42); val z = .9f + 8 * u * u; val z2 = z * (1.16f + .5f * e); poly(ink(hot, (.35f + .65f * e) * (1 - u * .6f)), x(m * 236f, z), y(z), x(m * 262f, z), y(z), x(m * 262f, z2), y(z2), x(m * 236f, z2), y(z2)) }
-        c.drawRect(-600f, hz - 2, 640f, H + 600, shade(LinearGradient(0f, 0f, 640f, 0f, intArrayOf(op(0x040606), op(0x040606), 0x040606), floatArrayOf(0f, .8f, 1f), Shader.TileMode.CLAMP)))
+        c.drawRect(-600f, hz - 2, 640f, H + 600, shade(LinearGradient(0f, 0f, 640f, 0f, intArrayOf(op(ground), op(ground), ground), floatArrayOf(0f, .8f, 1f), Shader.TileMode.CLAMP)))
         // the climbing bar: a crest rides on its tip, what was lit fades out behind it
         val value = if (on) out * 100 else kw; var gx = 0f; var gy = 0f; var glow = 0f; fun rise(u: Float) = 300 - 222 * u.pow(1.7f)
         for (k in 0 until count) { val right = k >= zero; val q = (k - zero + .5f) / (count - zero) * 100; val qk = if (right) q else q * 60 / 43.75f; val u = k / (count - 1f); val near = exp(-((qk - value) / 6).pow(2)) * cut(abs(value) / 12)
             fun over(v: Float) = if (right) v > q else v < qk
             val lit = if (on) qk < value && qk > -out * 60 else over(kw); val was = if (on || lit) 0f else intArrayOf(6, 12, 18, 26).withIndex().maxOf { (m, n) -> if (over(kwAgo(n))) .6f - m * .13f else 0f }; val peak = !on && right && d.top > 6 && abs(d.top - q) < 1.6f
             val grow = 34 * near; val top = rise(u) - grow; val high = 60 + 92 * u + grow; val bx = 62 + k * 24.4f; val wave = .5f + .5f * sin((k * .9 - run * .5).rem(2 * PI)).toFloat()
-            poly(ink(if (!right) green else if (q < 55) blend(amber, 0xFF7A1F, q / 55) else blend(0xFF7A1F, red, (q - 55) / 35), if (lit) .72f + .28f * max(near, wave) else if (peak) 1f else max(.12f, was)), bx + 7, top, bx + 24, top - 5, bx + 17, top + high - 5, bx, top + high)
+            poly(ink(if (!right) green else if (q < 55) blend(amber, orange, q / 55) else blend(orange, red, (q - 55) / 35), if (lit) .72f + .28f * max(near, wave) else if (peak) 1f else max(.12f, was)), bx + 7, top, bx + 24, top - 5, bx + 17, top + high - 5, bx, top + high)
             if (lit && near > glow) { glow = near; gx = bx + 12; gy = top + high / 2 } }
         flash(gx, gy, 150f, if (value < 0) green else 0xFF5A2A, .28f * glow)
         for ((v, k) in listOf(60 to 0, 0 to zero, 50 to zero + 16, 100 to count - 1)) { val u = k / (count - 1f); text("$v", 72 + k * 24.4f, rise(u) + 60 + 92 * u + 34, 22f, "arcade", if (k == 0) green else amber, 0) }
@@ -173,10 +179,10 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
         // the car surges ahead under power and drops back when slowing
         val f = if (on) min(24, (24 * ease((boot - .12f) / .68f)).roundToInt()) else 24; val s = mix(1.6f, if (back) 1.72f else 1.34f, e); val base = mix(704f, if (back) 712f else 662f, e); val build = if (on) cut((boot - .08f) / .5f) else 1f; val x0 = vx - 240 * s; val y0 = base - 332 * s; val off = (384 * (1 - build)).toInt()
         if (!on) flash(vx, base - 60, 330f, hot, .5f * e * e)
-        picture("spin")?.let { b -> if (build > 0) { val z = b.width / 2880f; val sx = f % 6 * 480; val sy = f / 6 * 384; box.set(x0, y0 + off * s, x0 + 480 * s, y0 + 384 * s); val from = Rect((sx * z).toInt(), ((sy + off) * z).toInt(), ((sx + 480) * z).toInt(), ((sy + 384) * z).toInt()); repeat(2) { c.drawBitmap(b, from, box, pic) } } }
-        if (build > 0 && build < 1) line(vx - 330, y0 + off * s, vx + 330, y0 + off * s, 0xD8FFF6, 4f)
+        picture("spin")?.let { b -> if (build > 0) { if (!d.night) pic.colorFilter = PorterDuffColorFilter(op(teal), PorterDuff.Mode.SRC_IN); val z = b.width / 2880f; val sx = f % 6 * 480; val sy = f / 6 * 384; box.set(x0, y0 + off * s, x0 + 480 * s, y0 + 384 * s); val from = Rect((sx * z).toInt(), ((sy + off) * z).toInt(), ((sx + 480) * z).toInt(), ((sy + 384) * z).toInt()); repeat(2) { c.drawBitmap(b, from, box, pic) }; pic.colorFilter = null } }
+        if (build > 0 && build < 1) line(vx - 330, y0 + off * s, vx + 330, y0 + off * s, by(teal, 0xD8FFF6), 4f)
         if (back) for (m in intArrayOf(-1, 1)) { val ly = base - 84 * s; val a = cut(-kw / 22); poly(ink(red, a), vx + m * 52 * s, ly - 2 * s, vx + m * 92 * s, ly - 8 * s, vx + m * 90 * s, ly + 5 * s, vx + m * 58 * s, ly + 6 * s); flash(vx + m * 74 * s, ly, 120f, red, .6f * a) }
-        val scan = ink(0, .22f); var sy = 0f; while (sy < H) { c.drawRect(0f, sy, W, sy + 2, scan); sy += 5 }
+        val scan = ink(0, by(5, 22) / 100f); var sy = 0f; while (sy < H + 400) { c.drawRect(-600f, sy, W + 600, sy + 2, scan); sy += 5 }
     }
     private fun two(v: Float) = min(99, abs(v).roundToInt()).toString()
 
@@ -184,14 +190,14 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
 
     private val silk = Array(28) { FloatArray(STEPS) }
     private fun lounge() {
-        val back = cut(-d.kw / 14); val e = cut(abs(d.kw) / 100).pow(.62f); fill(shade(LinearGradient(0f, 0f, W, H, intArrayOf(op(blend(0x1C0C22, 0x071C24, back)), op(blend(0x46182F, 0x0C3A40, back)), op(blend(0x1A0A1C, 0x06161D, back))), null, Shader.TileMode.CLAMP)))
+        val back = cut(-d.kw / 14); val e = cut(abs(d.kw) / 100).pow(.62f); fill(shade(LinearGradient(0f, 0f, W, H, intArrayOf(op(blend(by(0xF8E7E1, 0x1C0C22), by(0xE2F2EF, 0x071C24), back)), op(blend(by(0xF6D5CC, 0x46182F), by(0xC6E7E1, 0x0C3A40), back)), op(blend(by(0xF3E3E6, 0x1A0A1C), by(0xDDEEF0, 0x06161D), back))), null, Shader.TileMode.CLAMP)))
         val slow = (clock * PI * 2 / 30).rem(2 * PI).toFloat(); val flow = (run / 60).rem(10 * PI).toFloat(); val dx = 2400f / (STEPS - 1); fun x(i: Int) = -450 + i * dx
         for (i in 0 until STEPS) { val u = (x(i) - 750) / 750; val env = exp(-u * u * mix(7f, 1.1f, e)) * (22 + 175 * e); for (k in 0..27) { val q = k / 27f; silk[k][i] = 500 + env * (sin(u * 3.1f + flow + q * 2.4f + slow * 3) * .7f + sin(u * 5.3f - flow * .6f + q * 3.6f + slow * 5) * .3f) * mix(.35f, 1f, q) + (q - .5f) * 26 } }
         fun run(k: Int, back: Boolean = false) { for (i in 0 until STEPS) { val j = if (back) STEPS - 1 - i else i; if (i == 0 && !back) path.moveTo(x(j), silk[k][j]) else path.lineTo(x(j), silk[k][j]) } }
-        fun tint(b: Int) = when (b) { 0 -> blend(0xFFCFA8, 0xB6FFF0, back); 1 -> blend(0xEE8F6E, 0x43D6C4, back); else -> blend(0xB8456F, 0x1D8F9C, back) }
+        fun tint(b: Int) = when (b) { 0 -> blend(by(0xE9875A, 0xFFCFA8), by(0x2FB39F, 0xB6FFF0), back); 1 -> blend(by(0xCF5560, 0xEE8F6E), by(0x15908F, 0x43D6C4), back); else -> blend(by(0x8E2A5C, 0xB8456F), by(0x0E6277, 0x1D8F9C), back) }
         for (b in 2 downTo 0) { path.rewind(); run(b * 9); run(b * 9 + 9, true); path.close(); val k = tint(b); c.drawPath(path, shade(LinearGradient(0f, 0f, W, 0f, intArrayOf(k, op(k), k), null, Shader.TileMode.CLAMP), .30f + .25f * e)) }
         for (k in 0..27) { path.rewind(); run(k); c.drawPath(path, pen(tint(min(2, k / 9)), 1.6f, .25f + .5f * e)) }
-        val ink = 0xFFF6EE; text(vNow, 750f, 296f, 300f, "lounge", ink, 0, -.03f); text(Units.sU, 750f, 352f, 34f, "lounge", ink, 0, a = .8f)
+        val ink = by(0x35121F, 0xFFF6EE); text(vNow, 750f, 296f, 300f, "lounge", ink, 0, -.03f); text(Units.sU, 750f, 352f, 34f, "lounge", ink, 0, a = .8f)
         val w = text(kwNow, 90f, 640f, 96f, "lounge", ink); text("kW", 104 + w, 640f, 36f, "lounge", ink, a = .8f); text(word, 92f, 682f, 30f, "lounge", ink, a = .8f)
         text(said, 1410f, 640f, 96f, "lounge", ink, 1); text(if (home) "Wh back this slowdown" else "kW peak of this pull", 1410f, 682f, 30f, "lounge", ink, 1, a = .8f)
     }
@@ -201,36 +207,36 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
     private val sparks by lazy { kotlin.random.Random(7).let { r -> List(520) { floatArrayOf(r.nextFloat() * 6.2832f, r.nextFloat(), .7f + r.nextFloat() * .6f, r.nextFloat()) } } }
     private fun core() {
         val kw = d.kw; val back = cut(-kw / 10); val part = cut(abs(kw) / if (kw < 0) 60 else 100); val e = part.pow(.7f); val cx = 750f; val cy = 372f; val r0 = 196 + 10 * e; val ph = run / 60
-        val a = blend(0x3D5BFF, 0x12C98A, back); val b = blend(0xFF3FB4, 0x9DFFCF, back); val deep = 0x05060F; fill(shade(RadialGradient(cx, cy, 820f, op(blend(deep, a, .28f + .4f * e)), op(deep), Shader.TileMode.CLAMP)))
+        val a = blend(by(0x2B45E0, 0x3D5BFF), by(0x078A5C, 0x12C98A), back); val b = blend(by(0xD81E8E, 0xFF3FB4), by(0x2FB87F, 0x9DFFCF), back); val deep = by(0xF4F6FD, 0x05060F); val light = by(0x11132B, 0xFFFFFF); fill(shade(RadialGradient(cx, cy, 820f, op(blend(deep, a, (.28f + .4f * e) * by(45, 100) / 100)), op(deep), Shader.TileMode.CLAMP)))
         for (one in sparks) { val (at, off, v, tone) = one; if (tone > .25f + .75f * e) continue; val u = turn(off + ph * if (v > 1) 2 else 1); val r = r0 + 8 + 700 * u * u; val len = (6 + 120 * e * e) * (.35f + u) * v; val t = at + .9f * u; val t2 = t + .0011f * len
-            line(cx + r * cos(t), cy + r * sin(t), cx + (r + len) * cos(t2), cy + (r + len) * sin(t2), if (tone < .33f * e) b else if (tone < .7f) a else 0xFFFFFF, 1.6f + 2.6f * u, cut(u * 8) * (1 - u * .55f) * (.35f + .65f * e), true) }
+            line(cx + r * cos(t), cy + r * sin(t), cx + (r + len) * cos(t2), cy + (r + len) * sin(t2), if (tone < .33f * e) b else if (tone < .7f) a else light, 1.6f + 2.6f * u, cut(u * 8) * (1 - u * .55f) * (.35f + .65f * e), true) }
         flash(130f, 640f, 300f, deep, .85f); flash(1370f, 640f, 300f, deep, .85f)
         // the rings of the reactor, each turning at its own pace; the outer one is the meter
         c.drawCircle(cx, cy, r0, ink(deep)); val third = 2.0944f; val q = turn(ph / 3) * 3 * third; for (k in 0 until 3) { arc(cx, cy, r0 - 34, q + k * third, q + k * third + 1.2f, pen(a, 5f, .8f)); arc(cx, cy, r0 - 46, -q * 2 + k * third, -q * 2 + k * third + .5f, pen(b, 3f, .8f)) }
-        c.drawCircle(cx, cy, r0 - 12, pen(0xFFFFFF, 16f, .08f)); val z = (-PI / 2).toFloat(); val reach = PI.toFloat() * 1.96f * part; val way = if (kw < 0) -1 else 1
-        if (d.on && abs(kw) > 1) { for (k in 0 until 48) arc(cx, cy, r0 - 12, z + way * reach * k / 48, z + way * (reach * (k + 1) / 48 + .012f), pen(blend(a, b, k / 48f), 16f)); val h = z + way * reach; c.drawCircle(cx + (r0 - 12) * cos(h), cy + (r0 - 12) * sin(h), 12f, ink(0xFFFFFF)) }
-        val soft = 0xC3C8E6; text(vNow, cx, cy + 46, 170f, "core", 0xFFFFFF, 0, -.03f); text(Units.sU, cx, cy + 96, 30f, "core", soft, 0)
-        val w = text(kwNow, 70f, 632f, 110f, "core", 0xFFFFFF, gap = -.02f); text("kW", 82 + w, 632f, 38f, "core", soft); text(word, 72f, 676f, 28f, "core", soft); text(if (d.soc == null) "–" else "$socNow%", 1430f, 632f, 110f, "core", 0xFFFFFF, 1, -.02f); text("Battery", 1430f, 676f, 28f, "core", soft, 1)
+        c.drawCircle(cx, cy, r0 - 12, pen(light, 16f, .08f)); val z = (-PI / 2).toFloat(); val reach = PI.toFloat() * 1.96f * part; val way = if (kw < 0) -1 else 1
+        if (d.on && abs(kw) > 1) { for (k in 0 until 48) arc(cx, cy, r0 - 12, z + way * reach * k / 48, z + way * (reach * (k + 1) / 48 + .012f), pen(blend(a, b, k / 48f), 16f)); val h = z + way * reach; c.drawCircle(cx + (r0 - 12) * cos(h), cy + (r0 - 12) * sin(h), 12f, ink(light)) }
+        val soft = by(0x4A4F70, 0xC3C8E6); text(vNow, cx, cy + 46, 170f, "core", light, 0, -.03f); text(Units.sU, cx, cy + 96, 30f, "core", soft, 0)
+        val w = text(kwNow, 70f, 632f, 110f, "core", light, gap = -.02f); text("kW", 82 + w, 632f, 38f, "core", soft); text(word, 72f, 676f, 28f, "core", soft); text(if (d.soc == null) "–" else "$socNow%", 1430f, 632f, 110f, "core", light, 1, -.02f); text("Battery", 1430f, 676f, 28f, "core", soft, 1)
     }
 
-    // ---- Track: the whole screen is the meter. At night the bright grounds go dark
+    // ---- Track: the whole screen is the meter, flooding yellow over white by day; black and dim at night
 
     private fun track() {
-        val kw = d.kw; val back = home; val hot = kw > 80; val night = d.night; val slant = 190f; val f = cut(abs(kw) / if (back) 60 else 100); val go = turn(road * .24); val e = if (back) W - f * (W + slant) else f * (W + slant) - slant; val yellow = 0xFFE000; val black = 0x0B0B0B
-        val ground = if (night) black else yellow; val on = if (night) yellow else black; val flood = if (back) (if (night) 0x0E5A2E else 0xFFFFFF) else if (hot) (if (night) 0xA10014 else 0xE2001A) else if (night) 0x4A4100 else black; val over = if (back) (if (night) 0xD6FFE4 else 0x06401F) else if (hot) 0xFFFFFF else yellow
+        val kw = d.kw; val back = home; val hot = kw > 80; val night = d.night; val slant = 190f; val f = cut(abs(kw) / if (back) 60 else 100); val go = turn(road * .24); val e = if (back) W - f * (W + slant) else f * (W + slant) - slant; val white = 0xF5F4F0; val yellow = 0xFFE000; val black = 0x0B0B0B
+        val ground = if (night) black else white; val on = if (night) yellow else black; val flood = if (back) (if (night) 0x0E5A2E else 0x3CCB78) else if (hot) (if (night) 0xA10014 else 0xE2001A) else if (night) 0x4A4100 else yellow; val over = if (back) (if (night) 0xD6FFE4 else 0x06301A) else if (hot) 0xFFFFFF else if (night) yellow else black
         fun words(k: Int) { text(vNow, 60f, 560f, 560f, "track", k, gap = -.03f); text(Units.sU.uppercase(), 80f, 662f, 76f, "track", k); text(kwNow, 1420f, 560f, 300f, "track", k, 1, -.02f); text(if (back) "KW BACK IN" else "KW", 1420f, 662f, 76f, "track", k, 1)
-            for (i in -7..22) { val x = (i + 1 - go) * 100; poly(ink(k), x, H, x + 50, H, x + 60, H - 18, x + 10, H - 18) } }
-        fill(ink(ground)); if (abs(kw) > 4) for (k in 1..4) { val x = e + (if (back) -1 else 1) * k * 34; val w = 14 - k * 2.6f; poly(ink(if (back || hot || night) flood else 0xC9B000), x + slant, 0f, x + slant + w, 0f, x + w, H, x, H) }
+            for (i in -7..22) { val x = (i + 1 - go) * 100; poly(ink(k), x, roof + 18, x + 50, roof + 18, x + 60, roof, x + 10, roof) } }
+        fill(ink(ground)); if (abs(kw) > 4) for (k in 1..4) { val x = e + (if (back) -1 else 1) * k * 34; val w = 14 - k * 2.6f; poly(ink(flood), x + slant * 2, -H, x + slant * 2 + w, -H, x + w - slant, 2 * H, x - slant, 2 * H) }
         words(on); c.save(); path.rewind(); val far = if (back) 6000f else -3000f; path.moveTo(e + slant * 2, -H); path.lineTo(far, -H); path.lineTo(far, 2 * H); path.lineTo(e - slant, 2 * H); path.close(); c.clipPath(path); fill(ink(flood)); words(over); c.restore()
     }
 
     // ---- Chrono: a watch dial as wide as the car screen. The hand stands still and the dial turns
 
     private fun chrono() {
-        val kw = d.kw; val back = home; val cream = 0xF3EAD6; val brass = 0xD9A94E; val mint = 0x7FDCA4; val soft = 0xCFC6AE; val deep = 0x061A14; val cx = 750f; val cy = 1010f
-        fill(shade(RadialGradient(cx, 330f, 900f, op(0x17513D), op(deep), Shader.TileMode.CLAMP))); fun px(r: Float, a: Float) = cx + r * sin(a)
+        val kw = d.kw; val back = home; val cream = by(0x14382B, 0xF3EAD6); val brass = by(0x9A6A17, 0xD9A94E); val mint = by(0x12743F, 0x7FDCA4); val soft = by(0x4C5648, 0xCFC6AE); val deep = by(0xE6DCC2, 0x061A14); val cx = 750f; val cy = 1010f
+        fill(shade(RadialGradient(cx, 330f, 900f, op(by(0xFBF6E9, 0x17513D)), op(deep), Shader.TileMode.CLAMP))); fun px(r: Float, a: Float) = cx + r * sin(a)
         fun py(r: Float, a: Float) = cy - r * cos(a)
-        val each = .0235f * if (Units.mi) 1.6f else 1f; for (k in -40..40) { val a = k * .045f - (d.v * each) % .045f; line(px(330f, a), py(330f, a), px(1300f, a), py(1300f, a), 0xFFFFFF, 2f, .035f) } // engraved rays, turning with the speed
+        val each = .0235f * if (Units.mi) 1.6f else 1f; for (k in -40..40) { val a = k * .045f - (d.v * each) % .045f; line(px(330f, a), py(330f, a), px(1300f, a), py(1300f, a), by(0x14382B, 0xFFFFFF), 2f, by(70, 35) / 1000f) } // engraved rays, turning with the speed
         fun ring(r: Float, q: Paint) = arc(cx, cy, r, PI.toFloat(), 2 * PI.toFloat(), q)
         fun band(r: Float, w: Float, lo: Int, hi: Int, now: Float, per: Float, size: Float) { ring(r - w / 2, pen(deep, w, .6f)); ring(r, pen(brass, 3f)); ring(r - w, pen(brass, 2f, .53f))
             for (q in lo..hi) { val a = (q - now) * per; if (abs(a) > 1.25f) continue; val big = q % 10 == 0; val k = if (q < 0) mint else cream; val r1 = r - if (big) 40 else if (q % 5 == 0) 28 else 17; line(px(r - 6, a), py(r - 6, a), px(r1, a), py(r1, a), k, if (big) 7f else 3f, max(.25f, 1 - abs(a) * .6f))
@@ -238,7 +244,7 @@ class Themes(private val assets: AssetManager, private val picture: (String) -> 
         band(930f, 146f, 0, if (Units.mi) 110 else 180, d.v, each, 58f); band(752f, 124f, -60, 100, kw, .0215f, 46f)
         // the stretch of dial between zero and now, laid in brass or green
         val z = (-PI / 2).toFloat(); val a0 = (-kw * .0215f).coerceIn(-1.3f, 1.3f); arc(cx, cy, 618f, z + min(a0, 0f), z + max(a0, 0f), pen(if (back) 0x4CC384 else brass, 10f))
-        poly(ink(brass), cx - 15, 40f, cx + 15, 40f, cx + 3, 140f, cx - 3, 140f); poly(ink(0xFFF3D2), cx - 4, 46f, cx + 4, 46f, cx + 1, 132f, cx - 1, 132f); val tone = if (back) mint else brass; poly(ink(tone), cx - 10, 398f, cx + 10, 398f, cx, 372f)
+        poly(ink(brass), cx - 15, 40f, cx + 15, 40f, cx + 3, 140f, cx - 3, 140f); poly(ink(by(0xD9A94E, 0xFFF3D2)), cx - 4, 46f, cx + 4, 46f, cx + 1, 132f, cx - 1, 132f); val tone = if (back) mint else brass; poly(ink(tone), cx - 10, 398f, cx + 10, 398f, cx, 372f)
         text(vNow, cx, 590f, 200f, "chrono", cream, 0, -.02f); text(Units.sU, cx, 640f, 32f, "chrono", soft, 0); text(if (back) "kW going back in" else "kW used", cx, 700f, 30f, "chrono", tone, 0)
         // the small dials: battery on the left, this pull or slowdown on the right
         fun small(x: Float, u: Float, label: String, v: String, k: Int) { val y = 600f; c.drawCircle(x, y, 92f, ink(deep)); c.drawCircle(x, y, 92f, pen(brass, 3f)); for (i in 0..20) { val a = mix(-2.2f, 2.2f, i / 20f); val r = if (i % 5 == 0) 68 else 76; line(x + 84 * sin(a), y - 84 * cos(a), x + r * sin(a), y - r * cos(a), cream, if (i % 5 == 0) 4f else 2f, .85f) }

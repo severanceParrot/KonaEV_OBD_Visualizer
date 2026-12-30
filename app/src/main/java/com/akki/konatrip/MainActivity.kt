@@ -388,7 +388,7 @@ fun UnitsPanel() = Panel("Units") {
 @Composable
 private fun LooksPanel() = Panel("Car screen theme") {
     val ctx = LocalContext.current; var on by remember { mutableIntStateOf(Prefs.look(ctx)) }
-    Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme.")
+    Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme. Each one is light by day and dark at night, with Android Auto.")
     Prefs.LOOKS.withIndex().chunked(2).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         row.forEach { (i, name) -> val pic = remember { ctx.assets.open("kona/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
             Column(Modifier.weight(1f).selectable(on == i, role = Role.RadioButton) { on = i; Prefs.setLook(ctx, i) }) {

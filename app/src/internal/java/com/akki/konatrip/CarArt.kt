@@ -31,6 +31,7 @@ import kotlin.math.sin
  * The drawn car screen, plain and matte like a Tesla's dash: a rendered Kona on a flat background, small text, little colour.
  * One camera path around the car (front, behind, above) joins the pages: changing page flies the camera along it.
  * On the Kona's wide screen the figures stand in a column on the right; a split screen puts them underneath.
+ * Android Auto's bar floats over the bottom of the surface, below the area we are given, so backgrounds carry on down to [foot].
  * Android Auto lays its page buttons over the top right corner, so nothing is drawn there ([CORNER_W] × [CORNER_H]).
  * [draw] is called ~60 times a second; what moves between readings (speed, power, the road) is eased here.
  */
@@ -84,7 +85,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     private var last = -1f; private var speed = 0f; private var power = 0f; private var road = 0f; private var flow = 0f; private var brake = 0f
     private var push = 0f; private var pace = 0f // how fast power and speed are moving on screen
     private var top = 0f; private var topFor = 0f; private var back = 0f // the peak of this pull (kW), and what this slowdown gave back (Wh)
-    private var w = 800f; private var h = 720f; private var wide = false; private var m = 800f // [m] = width of the main part; the figures' column is right of it
+    private var w = 800f; private var h = 720f; private var foot = 720f; private var wide = false; private var m = 800f // [m] = width of the main part; the figures' column is right of it
     private val themes = Themes(assets, ::still); private var look = Prefs.LOOKS[0]; private var step = 0f; private var restart = true; private var dark = false
     private var fade = 1f; private var grow = 1f // of the page being drawn: how visible, and how far its figures and bars have come up
 
@@ -92,7 +93,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     fun draw(c: Canvas, area: Rect, t: Float, page: Int, from: Int, since: Float, dir: Int, pages: Int, d: CarFacts, dark: Boolean = false, now: Pair<Double?, Double?> = d.kw to d.kmh, look: String = Prefs.LOOKS[0]) {
         restart = t < last || last < 0; this.look = look
         val dt = if (t < last || last < 0) 0f else (t - last).coerceAtMost(.2f)
-        step = dt; this.dark = dark; last = t; k = if (dark || page == COCKPIT) night else day; pic.colorFilter = if (dark) dim else null
+        step = dt; this.dark = dark; last = t; k = if (dark) night else day; pic.colorFilter = if (dark) dim else null
         val v = (now.second ?: 0.0).toFloat(); val kw = (now.first ?: 0.0).toFloat()
         glide(speed, pace, v, dt).let { (a, b) -> speed = max(0f, a); pace = b }; glide(power, push, kw, dt).let { (a, b) -> power = a; push = b }
         if (power >= top) { top = power; topFor = 0f } else { topFor += dt; if (topFor > 1.6f) top = max(max(power, 0f), top - 45 * dt) }
@@ -101,12 +102,12 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         brake += ((if (d.linked && (power < -12 || speed < 1)) 1f else 0f) - brake) * (1 - exp(-dt / .12f))
 
         val s = min(area.width() / 760f, area.height() / 720f)
-        w = area.width() / s; h = area.height() / s; wide = w > h * 1.45f; m = if (wide) w * .6f else w
+        w = area.width() / s; h = area.height() / s; foot = max(h, (c.height - area.top) / s); wide = w > h * 1.45f; m = if (wide) w * .6f else w
         c.drawColor(k.bg)
-        c.save(); c.translate(area.left.toFloat(), area.top.toFloat()); c.scale(s, s); c.clipRect(0f, 0f, w, h)
+        c.save(); c.translate(area.left.toFloat(), area.top.toFloat()); c.scale(s, s); c.clipRect(0f, 0f, w, foot)
         val opening = page == from || since > t
         scene(c, page, if (opening) page else from, if (opening) t - .1f else since, opening, t, d)
-        if (!wide) { val y = rows(1); p.shader = LinearGradient(0f, y - 24, 0f, y - 2, k.bg and 0xFFFFFF, k.bg, Shader.TileMode.CLAMP); p.alpha = 255; c.drawRect(0f, y - 24, w, h, p); p.shader = null }
+        if (!wide) { val y = rows(1); p.shader = LinearGradient(0f, y - 24, 0f, y - 2, k.bg and 0xFFFFFF, k.bg, Shader.TileMode.CLAMP); p.alpha = 255; c.drawRect(0f, y - 24, w, foot, p); p.shader = null }
         val since2 = if (opening) t - .5f else since
         if (!opening && since < .24f) page(c, from, 1 - since / .24f, 1f, -dir * 40f * since / .24f, t, d)
         val a = ((since2 - .24f) / .4f).coerceIn(0f, 1f)
@@ -311,14 +312,15 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
 
     /** The other looks of this page; they fill the screen, so a page change fades them as one. */
     private fun theme(c: Canvas, d: CarFacts, a: Float) {
-        if (a < 1) c.saveLayerAlpha(0f, 0f, w, h, (255 * a).roundToInt())
+        if (a < 1) c.saveLayerAlpha(0f, 0f, w, foot, (255 * a).roundToInt())
         themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark), step, restart); if (a < 1) c.restore()
     }
 
-    /** Two round instruments, always dark: power on the left (green side = going back in), speed on the right, the battery between them. */
+    /** Two round instruments, dark on a pale ground by day: power on the left (green side = going back in), speed on the right, the battery between them. */
     private fun cockpit(c: Canvas, d: CarFacts) {
         text(c, "Power and speed", 32f, 60f, 34f, k.ink, bold = true); val home = power < -2; val red = 0xFFE8112D.toInt(); val r = if (wide) min(252f, (w - 460) / 4) else min((w - 90) / 4, 200f); val y = if (wide) h - 34 - r else CORNER_H + 24 + r
         val left = 34 + r; val right = w - 34 - r; val on = d.linked; fun say(s: String, x: Float, y: Float, size: Float, color: Int = k.soft) = text(c, s, x, y, size, color, 0, face = dial)
+        val ground = k; k = night // the faces are dark at any hour
         instrument(c, left, y, r, -60, 100, 20, 4, power, if (home) k.green else red, if (home) "Going back in" else "Power used", "kW", on)
         val mph = Units.mi; instrument(c, right, y, r, 0, if (mph) 100 else 160, 20, 4, Units.spd(speed.toDouble()).toFloat(), red, "Speed", Units.sU, on)
 
@@ -327,7 +329,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         c.drawCircle(bx, by, br + 6, ink(0xFF08090B.toInt())); ring(c, bx, by, br + 7, 135f, 270f, 2f, k.line)
         val low = (soc ?: 99.0) <= 20; for (q in 0 until 50) ring(c, bx, by, br - 14 * u, 135 + q * 5.4f + .9f, 3.6f, 16 * u, if (q * 2 < (soc ?: 0.0) * grow) (if (low) k.amber else k.ink) else k.line)
         val n = whole(soc); val nw = say(n, bx - if (soc == null) 0f else 11 * u, by + 14 * u, 58 * u, k.ink); if (soc != null) text(c, "%", bx - 11 * u + nw / 2 + 5, by + 14 * u, 25 * u, face = dial)
-        d.range?.let { say("${whole(Units.d(it))} ${Units.dU}", bx, by + 50 * u, 25 * u) }; say("Battery", bx, by + br - 8 * u, 22 * u, k.ink)
+        d.range?.let { say("${whole(Units.d(it))} ${Units.dU}", bx, by + 50 * u, 25 * u) }; say("Battery", bx, by + br - 8 * u, 22 * u, k.ink); k = ground
         val sx = if (wide) (left + r + bx - br) / 2 else bx; for (i in 0 until 3) { val a = if (abs(power) < 4) .16f else .25f + .75f * cos((flow * .6f - i / 3f) * 6.2832f).coerceAtLeast(0f).pow(2); val s = if (home) -7f else 7f; val o = (1 - i) * 17f
             if (wide) stroke(c, 5f, if (home) k.green else red, a, sx + o + s / 2, by - 13, sx + o - s / 2, by, sx + o + s / 2, by + 13) }
 
