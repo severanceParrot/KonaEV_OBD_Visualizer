@@ -6,6 +6,8 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 
 /** Latest values read from the car. Null = not read yet. */
@@ -46,7 +48,8 @@ data class Req(val hdr: String, val pid: String, val rx: String? = null)
 object Elm {
     /** Joins an ELM327 reply (single frame, or ISO-TP "0:..","1:.." lines) into bytes. Null on NO DATA / errors. */
     fun parse(raw: String): ByteArray? {
-        val lines = raw.replace(">", "").split('\r', '\n').map { it.replace(" ", "").trim() }.filter { it.isNotEmpty() }
+        val lines = raw.replace(">", "").split('\r', '\n').map { it.replace(" ", "").trim() }
+            .filter { it.isNotEmpty() && !(it.length == 6 && it.startsWith("7F") && it.endsWith("78")) } // "wait, answer follows"
         if (lines.any { "NODATA" in it || "ERROR" in it || it.startsWith("?") || "UNABLE" in it || "STOPPED" in it }) return null
         val hex = buildString {
             for (l in lines) {
@@ -113,9 +116,12 @@ object Kona : Decoder {
 }
 
 /** Blocking ELM327 link over Bluetooth Classic SPP. */
-class ElmLink private constructor(private val sock: BluetoothSocket) : Closeable {
-    private val inp = sock.inputStream
-    private val out = sock.outputStream
+/** Bluetooth is up, but the adapter says nothing. */
+class DongleSilent(m: String) : IOException(m)
+
+class ElmLink internal constructor(private val inp: InputStream, private val out: OutputStream, private val sock: Closeable) : Closeable {
+    /** What the dongle said while being set up, for the shared debug data. */
+    val setup = StringBuilder()
     private var hdr = ""
 
     fun cmd(c: String, timeoutMs: Long = 2500): String {
@@ -130,7 +136,7 @@ class ElmLink private constructor(private val sock: BluetoothSocket) : Closeable
                 sb.append(ch)
             } else Thread.sleep(5)
         }
-        throw IOException("dongle did not answer $c")
+        throw DongleSilent("dongle did not answer $c")
     }
 
     /** Returns raw reply and the decoded bytes if it is a valid positive answer to [q]. */
@@ -143,6 +149,19 @@ class ElmLink private constructor(private val sock: BluetoothSocket) : Closeable
         return raw to if (ok) b else null
     }
 
+    internal fun init(zMs: Long = 5000) {
+        fun say(c: String, ms: Long = 2500) { setup.append("$c=${cmd(c, ms).trim().replace('\r', ' ')}; ") }
+        // A dongle that has just been woken, or that another app left mid-command, can miss the first reset
+        try { say("ATZ", zMs) } catch (_: DongleSilent) { setup.append("ATZ=nothing; "); say("ATZ", zMs) }
+        for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATCAF1", "ATSP6", "ATAT1")) say(c)
+    }
+
+    /** The battery computer is silent: does anything in the car answer the standard question, and on which protocol? For the debug data. */
+    fun probe(): String {
+        hdr = "" // set again before the next reading
+        return listOf("ATAR", "ATSH7DF", "0100", "ATSP0", "0100", "ATDP", "ATRV", "ATSP6").joinToString("; ") { "$it=" + cmd(it, 12_000).trim().replace('\r', ' ') }
+    }
+
     override fun close() = sock.close()
 
     companion object {
@@ -151,15 +170,30 @@ class ElmLink private constructor(private val sock: BluetoothSocket) : Closeable
         @SuppressLint("MissingPermission")
         fun open(ctx: Context, address: String): ElmLink {
             val dev = ctx.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(address)
-            val sock = try {
-                dev.createRfcommSocketToServiceRecord(SPP).apply { connect() }
-            } catch (e: IOException) {
-                dev.createInsecureRfcommSocketToServiceRecord(SPP).apply { connect() } // some clones need this
+            // Same device, three ways in: some clones refuse a secure link, others don't list their serial port
+            val ways = listOf<() -> BluetoothSocket>(
+                { dev.createRfcommSocketToServiceRecord(SPP) },
+                { dev.createInsecureRfcommSocketToServiceRecord(SPP) },
+                { dev.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType).invoke(dev, 1) as BluetoothSocket },
+            )
+            val why = ArrayList<String>()
+            for (way in ways) {
+                val sock = try { way() } catch (e: ReflectiveOperationException) { why += "$e"; continue }
+                // Close whatever fails: a half-open link keeps the dongle busy, and the next try fails too
+                try { sock.connect() } catch (e: IOException) { why += "${e.message}"; runCatching { sock.close() }; continue }
+                val link = ElmLink(sock.inputStream, sock.outputStream, sock)
+                try { link.init(); return link } catch (e: Exception) { runCatching { link.close() }; throw e }
             }
-            return ElmLink(sock).apply {
-                cmd("ATZ", 5000)
-                for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATCAF1", "ATSP6", "ATAT1")) cmd(c)
-            }
+            throw IOException(why.joinToString(" / "))
         }
     }
+}
+
+/** Why the phone can't talk to the dongle, and what to do about it. */
+fun whyNot(e: Exception, bluetoothOn: Boolean, paired: Boolean) = when {
+    e is SecurityException -> "Kona Trips may not use Bluetooth. Allow it in Settings"
+    !bluetoothOn -> "Bluetooth is off on this phone"
+    !paired -> "The adapter isn't paired with this phone any more. Pair it, then pick it in Settings"
+    e is DongleSilent -> "The adapter is connected but doesn't reply. Unplug it from the car and plug it back in"
+    else -> "Can't reach the adapter. Close other car apps such as Car Scanner, or unplug it and plug it back in. Trying again every 10 s"
 }

@@ -146,7 +146,8 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
     val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx))
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (it[Manifest.permission.ACCESS_FINE_LOCATION] == true && it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx)
+        // Without precise location the trip only misses its route; without Bluetooth nothing works, and Settings says so
+        if (it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx) else go(Page.SETUP)
     }
     val connect = {
         when {
@@ -172,8 +173,8 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
                 val (state, colour) = when {
                     s.charge != null -> ("Charging" + minutesTo(s)?.let { ", ${durFmt(it.first.toDouble())} to ${it.second}%" }.orEmpty()) to if (s.charge.dc) Blue else Green
                     s.recording -> ("Driving" + s.trip?.let { ", ${Units.df(it.km)} so far" }.orEmpty()) to Blue
-                    s.running && s.car.socBms != null -> "Connected" to Green
-                    s.running -> "Looking for the car" to Soft
+                    s.running && s.car.socBms != null && s.status in listOf("", "Car parked") -> "Connected" to Green
+                    s.running -> s.status.ifEmpty { "Looking for the car" } to Soft
                     savedAt == 0L -> "Not connected yet" to Dim
                     else -> "Parked, seen ${agoFmt(savedAt)}" to Dim
                 }

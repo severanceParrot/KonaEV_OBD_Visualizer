@@ -268,19 +268,30 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         Ico(Icons24.GO, Soft, 20.dp)
     }
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it // refused for good: Android shows no question any more, only its own settings page can allow it
+        if (!it && !(ctx as android.app.Activity).shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT))
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
+    }
+    var back by remember { mutableStateOf(0) } // coming back from Bluetooth settings, perhaps with a newly paired adapter
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        back++; granted = ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { }
+    }
     var dongle by remember { mutableStateOf(Prefs.dongle(ctx)) }
     Panel("OBD adapter") {
-        Note("Pair the Vgate in Bluetooth settings first. It shows up as Android-Vlink, PIN 1234 or 0000. Then pick it below.")
+        Note("Pair the Vgate in Bluetooth settings first. It shows up as V-LINK or Android-Vlink, PIN 1234 or 0000. Then pick it below and tap the plug on Home. Only one app can use it at a time, so close Car Scanner and others first.")
         OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings") }
         if (!granted) Button(onClick = { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Allow Bluetooth access") }
         else {
-            val all = remember { ctx.getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList().orEmpty() }
+            val bt = ctx.getSystemService(BluetoothManager::class.java).adapter
+            val all = remember(back) { bt?.bondedDevices?.toList().orEmpty() }
             // OBD adapters first; phones, cars and speakers hidden until asked for
             fun obd(n: String?) = n != null && Regex("(?i)obd|vlink|v-link|elm|vgate|icar|obdii").containsMatchIn(n)
             var showAll by remember { mutableStateOf(false) }
             val devices = if (showAll) all.sortedByDescending { obd(it.name) } else all.filter { obd(it.name) || it.address == dongle }
-            if (all.isEmpty()) Note("No paired devices yet.")
+            if (remember(back) { bt?.isEnabled } != true) Note("Bluetooth is off on this phone.")
+            else if (all.isEmpty()) Note("No paired devices yet.")
             else if (devices.isEmpty()) Note("No OBD adapter found among your paired devices.")
             devices.forEach { d ->
                 Row(Modifier.fillMaxWidth().clickable { Prefs.setDongle(ctx, d.address); dongle = d.address }, verticalAlignment = Alignment.CenterVertically) {
@@ -341,7 +352,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         msg?.let { Note(it) }
     }
     Panel("Debug data") {
-        Note("The raw replies from the car, refreshed every 30 seconds while connected. Share this with Claude to fix any reading that looks wrong.")
+        Note("The raw replies from the car, refreshed every 30 seconds while connected, and how connecting went if it failed. Share this with Claude to fix any reading that looks wrong.")
         OutlinedButton(onClick = {
             val file = File(ctx.filesDir, "raw_latest.txt")
             if (file.exists()) {
@@ -350,7 +361,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                     "Share debug data",
                 ))
-            }
+            } else android.widget.Toast.makeText(ctx, "Nothing yet. Tap the plug on Home first", android.widget.Toast.LENGTH_LONG).show()
         }) { Text("Share debug data") }
     }
     Panel("Export for analysis") {

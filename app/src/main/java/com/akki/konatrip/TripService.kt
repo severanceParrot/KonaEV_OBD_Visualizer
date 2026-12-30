@@ -112,6 +112,8 @@ class TripService : Service() {
         var lastSave = 0L
         var n = 0
         val raws = linkedMapOf<String, String>()
+        var notes = "" // how connecting went, for the shared debug data
+        fun dump() = TripStore.dumpRaw(this, mapOf("connection" to notes) + raws)
         fun status(s: String) { live.value = live.value.copy(running = true, status = s, recording = trip != null) }
         var slowAt = 0L; var sampleAt = 0L
         var lastMove = 0L
@@ -130,19 +132,33 @@ class TripService : Service() {
             val addr = Prefs.dongle(this)
             if (addr == null) { status("Pick your OBD adapter in Settings"); nap(3000); continue }
             try {
-                status("Connecting to dongle…")
+                status("Connecting to the adapter…")
                 ElmLink.open(this, addr).use { elm ->
+                    notes = "connected ${java.util.Date()}; ${elm.setup}"; var probed = false
                     car = car.copy(socDisplay = null) // stale from before the gap; the charge check needs a fresh one
-                    status("Dongle connected, car is off")
+                    status("Adapter connected, asking the car…")
                     while (running) {
                         val now = System.currentTimeMillis()
                         endChargeIfStale(now)
-                        var ok = true; var refused = false
+                        var ok = false; var refused = false; var some = false
+                        car = car.copy(current = null) // never pair a fresh voltage with an old current
                         for (q in obd.fast) {
                             val (raw, r) = elm.query(q)
                             raws["${q.hdr} ${q.pid}"] = raw.trim()
-                            ok = r != null && runCatching { car = obd.apply(car, q.pid, r) }.isSuccess
-                            if (!ok) { refused = Elm.parse(raw)?.firstOrNull() == 0x7F.toByte(); break }
+                            if (r != null && runCatching { car = obd.apply(car, q.pid, r) }.isSuccess) ok = true
+                            else if (Elm.parse(raw)?.firstOrNull() == 0x7F.toByte()) refused = true
+                        }
+                        if (!ok && !Cars.now.sendsAll) {
+                            // Ids differ between Tatas: before calling the car off, see whether any other reading comes back
+                            for (q in obd.slow) {
+                                if (!running) break
+                                val (raw, r) = elm.query(q)
+                                raws["${q.hdr} ${q.pid}"] = raw.trim()
+                                if (r != null && runCatching { car = obd.apply(car, q.pid, r) }.isSuccess) some = true
+                                else if (Elm.parse(raw)?.firstOrNull() == 0x7F.toByte()) refused = true
+                            }
+                            if (!some && !refused && !probed) { probed = true; notes += "\n" + elm.probe(); lastDump = 0 }
+                            live.value = live.value.copy(car = car)
                         }
                         if (ok) {
                             // Power is what moves; temperatures, tyres and cells can wait, longer still in a launch or hard stop
@@ -207,13 +223,13 @@ class TripService : Service() {
                             }
                         } else {
                             closeTripIfStale(now)
-                            status(if (trip != null) "Car not answering…" else if (refused) "The car answers but keeps its readings back. Share debug data in Settings" else "Dongle connected, car is off")
+                            status(if (trip != null) "Car not answering…" else if (some) "Connected, but the car doesn't send its power. Share debug data in Settings" else if (refused) "The car answers but keeps its readings back. Share debug data in Settings" else "Adapter connected, but the car doesn't answer. Is it switched on?")
                             nap(2000)
                         }
                         if (ok && now - lastSave > 5_000) { CarStore.save(this, car); lastSave = now }
                         if (ok && now - seenAt > 5_000) car.socDisplay?.let { ChargeLog.seen(this, it, now, chg != null); seenAt = now }
                         if (now - lastDump > 30_000) {
-                            TripStore.dumpRaw(this, raws); trip?.let { TripStore.logRaw(this, it.id, raws) }; lastDump = now
+                            dump(); trip?.let { TripStore.logRaw(this, it.id, raws) }; lastDump = now
                         }
                     }
                 }
@@ -221,7 +237,10 @@ class TripService : Service() {
                 if (!running) break
                 closeTripIfStale(System.currentTimeMillis())
                 endChargeIfStale(System.currentTimeMillis())
-                status("Can't reach the dongle, retrying in 10 s")
+                val bt = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+                val why = whyNot(e, bt?.isEnabled == true, runCatching { bt.bondedDevices.any { it.address == addr } }.getOrDefault(true))
+                notes = "failed ${java.util.Date()}: $why\n$e\nbefore that: ${notes.take(1500)}"; runCatching { dump() }
+                status(why)
                 nap(10_000)
             }
         }
