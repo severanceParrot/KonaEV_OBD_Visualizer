@@ -123,7 +123,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
 
     private fun page(c: Canvas, page: Int, a: Float, g: Float, dx: Float, t: Float, d: CarFacts) {
         fade = a; grow = g; c.save(); c.translate(dx, 0f)
-        when (page) { TRIP -> trip(c, d); SINCE -> since(c, d); BATTERY -> battery(c, d); TYRES -> tyres(c, t, d); CHARGE -> charge(c, d); COCKPIT -> if (look == Prefs.LOOKS[0]) cockpit(c, d) else theme(c, d, a); else -> drive(c, d) }
+        when (page) { TRIP -> trip(c, d); SINCE -> since(c, d); BATTERY -> battery(c, d); TYRES -> tyres(c, t, d); CHARGE -> charge(c, d); COCKPIT -> when (look) { "Standard" -> standard(c, d); "Cockpit" -> cockpit(c, d); else -> theme(c, d, a) }; else -> drive(c, d) }
         c.restore()
     }
 
@@ -316,6 +316,32 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark), step, restart); if (a < 1) c.restore()
     }
 
+    /** The look the page has unless you pick another: two flat dials and the same cards as every other page. */
+    private fun standard(c: Canvas, d: CarFacts) {
+        title(c, "Power and speed"); val on = d.linked; val home = power < -2; val low = if (wide) h - 20 else rows(1) - 14
+        val r = min((m - (if (wide) 48 else 84)) / 3.2f, (low - if (wide) 84f else CORNER_H + 10) / 2); val r2 = r * .6f; val x2 = 32 + 2 * r + 20 + r2 // beside the speed, the power; above that, the peak
+        plain(c, 32 + r, low - r, r, 0, if (Units.mi) 100 else 160, Units.spd(speed.toDouble()).toFloat(), k.ink, Units.sU, "", on, (0..160 step 20).toList())
+        plain(c, x2, low - r2, r2, -60, 100, power, if (home) k.green else k.blue, "kW", if (home) "Back in" else "Used", on, listOf(-60, -30, 0, 50, 100))
+        val y = low - 2 * r2 - 46; val v = if (home) back else top; figure(c, if (on) "${v.roundToInt()}" else "–", if (home) "Wh" else "kW", x2 - r2 + 8, y - 34, 70f, max = 2 * r2)
+        text(c, if (home) "back this slowdown" else "peak of this pull", x2 - r2 + 8, y, 25f, max = 2 * r2)
+        facts(c, Fact("Battery", whole(d.soc), "%", (d.soc ?: 99.0) <= 20, if (d.soc == null) "Shows once the car answers" else "Left now", d.soc?.div(100)), Fact("Range", whole(d.range?.let(Units::d)), Units.dU, note = "At the way you're driving"),
+            Fact("Average use", d.trip?.per100?.let { Units.ef(it) } ?: "–", Units.eU, note = if (d.trip?.done == true) "On your last trip" else "On this trip"))
+    }
+    /** A flat dial on a card: figures at [named], [word] in the opening at the bottom, the stretch from zero to [v] laid along its edge, and a needle. */
+    private fun plain(c: Canvas, x: Float, y: Float, r: Float, lo: Int, hi: Int, v: Float, color: Int, unit: String, word: String, on: Boolean, named: List<Int>) {
+        fun at(q: Float) = 135 + 270 * ((q - lo) / (hi - lo)).coerceIn(0f, 1f)
+        fun px(r: Float, a: Float) = x + r * cos(Math.toRadians(a.toDouble())).toFloat()
+        fun py(r: Float, a: Float) = y + r * sin(Math.toRadians(a.toDouble())).toFloat()
+        c.drawCircle(x, y, r, ink(k.card)); val wide = r * .085f; val mid = r - 14 - wide / 2; ring(c, x, y, mid, 135f, 270f, wide, k.line)
+        val zero = at(0f); val a = mix(zero, at(v), grow); if (on) ring(c, x, y, mid, min(zero, a), abs(a - zero), wide, color)
+        val z = max(.8f, r / 262); val inner = mid - wide / 2
+        for (q in lo..hi step 5) { val big = q in named; if (!big && q % 10 != 0) continue; val g = at(q.toFloat()); stroke(c, (if (big) 4 else 2) * z, k.mid, if (big) 1f else .6f, px(inner - 6, g), py(inner - 6, g), px(inner - (if (big) 20 else 14) * z, g), py(inner - (if (big) 20 else 14) * z, g))
+            if (big) { val f = fade; if (on) fade *= ((abs(g - a) - 7) / 7).coerceIn(0f, 1f) // a figure clears out of the needle's way
+                text(c, "${abs(q)}", px(inner - 46 * z, g), py(inner - 46 * z, g) + 9 * z, 25 * z, if (q < 0) k.green else k.soft, 0); fade = f } }
+        if (on) stroke(c, 8 * z, color, 1f, px(r * .56f, a), py(r * .56f, a), px(r - 7, a), py(r - 7, a))
+        text(c, if (on) "${abs(v).roundToInt()}" else "–", x, y + r * .15f, r * .44f, k.ink, 0, bold = true); text(c, unit, x, y + r * .33f, max(22f, r * .11f), align = 0); text(c, word, x, y + r * .8f, 25f, k.ink, 0)
+    }
+
     /** Two round instruments, dark on a pale ground by day: power on the left (green side = going back in), speed on the right, the battery between them. */
     private fun cockpit(c: Canvas, d: CarFacts) {
         text(c, "Power and speed", 32f, 60f, 34f, k.ink, bold = true); val home = power < -2; val red = 0xFFE8112D.toInt(); val r = if (wide) min(252f, (w - 460) / 4) else min((w - 90) / 4, 200f); val y = if (wide) h - 34 - r else CORNER_H + 24 + r
@@ -325,7 +351,7 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         val mph = Units.mi; instrument(c, right, y, r, 0, if (mph) 100 else 160, 20, 4, Units.spd(speed.toDouble()).toFloat(), red, "Speed", Units.sU, on)
 
         // the battery: fifty marks, 2 % each; the arrows show which way energy is going
-        val soc = d.soc; val br = if (wide) min(112f, (right - left - 2 * r) / 2 - 62) else min(112f, (h - y - r) / 2 - 24); val bx = w / 2; val by = if (wide) h - 86 - br else y + r + 30 + br; val u = br / 112
+        val soc = d.soc; val br = if (wide) min(112f, (right - left - 2 * r) / 2 - 62) else min(100f, (h - y - r) / 2 - 24); val bx = w / 2; val by = if (wide) h - 86 - br else y + r + 30 + br; val u = br / 112
         c.drawCircle(bx, by, br + 6, ink(0xFF08090B.toInt())); ring(c, bx, by, br + 7, 135f, 270f, 2f, k.line)
         val low = (soc ?: 99.0) <= 20; for (q in 0 until 50) ring(c, bx, by, br - 14 * u, 135 + q * 5.4f + .9f, 3.6f, 16 * u, if (q * 2 < (soc ?: 0.0) * grow) (if (low) k.amber else k.ink) else k.line)
         val n = whole(soc); val nw = say(n, bx - if (soc == null) 0f else 11 * u, by + 14 * u, 58 * u, k.ink); if (soc != null) text(c, "%", bx - 11 * u + nw / 2 + 5, by + 14 * u, 25 * u, face = dial)

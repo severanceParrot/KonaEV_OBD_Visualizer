@@ -46,7 +46,7 @@ class DrawnTest {
         for (n in (0..8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
             assertTrue("$n: page buttons", ((b.width - 285 * z).toInt() until b.width step 2).all { x -> (0 until (160 * z).toInt() step 2).all { y -> b.getPixel(x, y) == bg } }) } }
     private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged) }
-    @Test fun wide() { (0..5).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("small-cockpit", CarArt.COCKPIT, drive, 800, 480); shot("split-cockpit", CarArt.COCKPIT, brake, 520, 620); shot("wide6", CarArt.CHARGE, charging(false), 1280, 620) }
+    @Test fun wide() { (0..5).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("small-cockpit", CarArt.COCKPIT, drive, 800, 480); shot("split-cockpit", CarArt.COCKPIT, brake, 520, 620, look = "Cockpit"); shot("small-cockpit2", CarArt.COCKPIT, drive, 800, 480, look = "Cockpit"); shot("wide6", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun charging() { shot("charge", CarArt.CHARGE, charging(false)); shot("charge-dc", CarArt.CHARGE, charging(true), dark = true) }
     @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..6).forEach { shot("none$it", it, none) } }
 
@@ -57,7 +57,7 @@ class DrawnTest {
     @Test fun underTheBar() { for (dark in listOf(false, true)) { val n = if (dark) "-night" else ""
         Prefs.LOOKS.forEachIndexed { i, l -> shot("bar$i$n", 0, drive, 1055, 505, dark = dark, look = l, bar = 126); shot("bar$i-back$n", 0, brake, 1055, 505, dark = dark, look = l, bar = 126) }
         (1..5).forEach { shot("barpage$it$n", it, drive, 1055, 505, dark = dark, bar = 126) }
-        for (f in (0..6).flatMap { listOf("bar$it$n", "bar$it-back$n") } + (1..5).map { "barpage$it$n" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$f.png")
+        for (f in Prefs.LOOKS.indices.flatMap { listOf("bar$it$n", "bar$it-back$n") } + (1..5).map { "barpage$it$n" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$f.png")
             fun far(x: Int) = (0..16 step 8).maxOf { s -> kotlin.math.abs((b.getPixel(x, 500) shr s and 255) - (b.getPixel(x, 509) shr s and 255)) }
             assertTrue(f, (4 until 1055 step 10).count { far(it) < 24 } > 80) } } }
 
