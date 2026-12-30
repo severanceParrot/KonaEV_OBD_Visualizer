@@ -1,7 +1,11 @@
 package com.akki.konatrip
 
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * What the drawn car screen shows: not what the dash already does (speed, charge, range), but what it means for you.
@@ -24,6 +28,7 @@ class CarFacts(
     val soh: Double? = null, val climateKm: Double? = null, // health as the car says; range an hour of climate and electronics takes
     val charge: Charge? = null,
     val trip: Trip? = null, val since: Since? = null,
+    val battC: Pair<Int, Int>? = null, val rpm: Int? = null, // the battery's coolest and warmest reading; motor turns a minute
 ) {
     /**
      * [week] = psi lost a week against the other three (so weather cancels out); null = not enough trips yet.
@@ -33,8 +38,8 @@ class CarFacts(
         val leaking get() = !waiting && week != null && week >= LEAK
         val days get() = if (leaking) ((psi - Insights.LOW_PSI) / week!! * 7).coerceAtLeast(0.0) else null
     }
-    /** [stop] = where charging on stops being worth the wait; [vsKw] = power against your past charges at this level. */
-    class Charge(val dc: Boolean, val days: Double?, val perHour: Double?, val cost: Double?, val stop: Int, val ready: String?, val rest: Int?, val vsKw: Double?, val limit: String)
+    /** [stop] = where charging on stops being worth the wait, [mins] away (or full, past it); [vsKw] = power against your past charges at this level. */
+    class Charge(val dc: Boolean, val days: Double?, val perHour: Double?, val cost: Double?, val stop: Int, val ready: String?, val rest: Int?, val vsKw: Double?, val limit: String, val mins: Int? = null)
     /** This drive, or the last one ([done]). [less] = % less energy a km than your other drives; [uses] = % of it each thing took, an estimate. */
     class Trip(val start: Long, val done: Boolean, val less: Double?, val why: String?, val uses: List<Pair<String, Double>>, val km: Double, val minutes: Double,
         val per100: Double?, val pct: Double?, val backKm: Double?, val cost: Double)
@@ -46,7 +51,14 @@ class CarFacts(
     class Log(val backKm: Double? = null, val toHome: Boolean = false, val sagMv: Double? = null, val leaks: List<Double?> = emptyList(), val bestPsi: Double? = null,
         val capacity: Double? = null, val parkedPct: Double? = null, val fastRate: Double? = null, val curves: Map<Boolean, Map<Int, Double>> = emptyMap(),
         /** The last charge: when it ended and at what %; and where the energy of this drive went. */
-        val charged: Pair<Long, Double>? = null, val uses: List<EnergyUse>? = null)
+        val charged: Pair<Long, Double>? = null, val uses: List<EnergyUse>? = null, val world: World? = null)
+
+    /**
+     * Where things are, in km east and north of [home] (or of where this drive began, while home isn't known): the car, the roads you have driven,
+     * and this drive (or the last one) in short stretches with what each used. [sun] = degrees the sun stands above the horizon.
+     */
+    class World(val x: Float, val y: Float, val toHome: Boolean, val roads: List<FloatArray>, val route: List<Leg>, val sun: Float)
+    class Leg(val x: Float, val y: Float, val use: Float)
 
     /** Range left (km), the same figure as on the phone. */
     val range get() = if (kwh == null || usual == null) null else kwh / usual * 100 + if (done) 0.0 else vsKm ?: 0.0
@@ -95,10 +107,11 @@ class CarFacts(
                         stop, (first ?: full)?.let { clock.format(java.util.Date(s.now + it * 60_000L)) }, full?.minus(first ?: 0),
                         curve?.get((at / 5).toInt())?.let { kw - it }.takeIf { kw > .5 },
                         if (!c.dc) (if (kw > 6.3) "Car's own charger is flat out" else "The plug is the limit")
-                        else if (most == null) "Fast charging" else if (most > maxOf(kw, 1.0) * 1.25 && kw < DC_KW - 2) "The charger is the limit" else "The battery is the limit")
+                        else if (most == null) "Fast charging" else if (most > maxOf(kw, 1.0) * 1.25 && kw < DC_KW - 2) "The charger is the limit" else "The battery is the limit", first ?: full)
                 },
                 s.trip?.let { tripOf(it, now == null, s.trips.filter { o -> o.id != it.id && o.km >= 1 }, log.uses, p.usual, s.tariff) },
-                log.charged?.let { (at, to) -> soc?.let { sinceOf(at, to, it, s.trips, now, s.tariff, day) } })
+                log.charged?.let { (at, to) -> soc?.let { sinceOf(at, to, it, s.trips, now, s.tariff, day) } },
+                car.battMinC?.let { a -> car.battMaxC?.let { a to it } }, s.live.car.rpm)
         }
 
         /** Wheel by wheel: [live] when it has come in, else waiting with the last known one; parked, the last known ones stand. A late reading changes all four. */
@@ -172,6 +185,35 @@ class CarFacts(
         fun backKm(s: List<Sample>, km: Double, home: Sample? = null): Double? {
             val a = s.firstOrNull { !it.lat.isNaN() } ?: return null; val b = s.last { !it.lat.isNaN() }
             return if (home != null) distKm(b, home) * 1.4 else minOf(km, distKm(a, b) * 1.4)
+        }
+
+        /** [s] as x, y, x, y… km from [o], a point every 60 m; NaN where the GPS was lost for a while. */
+        fun line(s: List<Sample>, o: Sample): FloatArray {
+            val out = ArrayList<Float>(); var at: Sample? = null
+            for (q in s) { if (q.lat.isNaN() || q.lon.isNaN()) continue; val d = at?.let { distKm(it, q) } ?: 1.0; if (d < .06) continue
+                if (at != null && d > .6) { out += Float.NaN; out += Float.NaN }; val (x, y) = xy(q, o); out += x; out += y; at = q }
+            return out.toFloatArray()
+        }
+        fun xy(s: Sample, o: Sample) = ((s.lon - o.lon) * 111.32 * cos(Math.toRadians(o.lat))).toFloat() to ((s.lat - o.lat) * 111.32).toFloat()
+
+        /** A drive as at most ~150 stretches with the consumption (kWh/100 km) of each. */
+        fun legs(s: List<Sample>, o: Sample, km: Double): List<Leg> {
+            val step = maxOf(.1, km / 150); val out = ArrayList<Leg>(); var d = 0.0; var e = 0.0
+            for (i in 1 until s.size) { val a = s[i - 1]; val b = s[i]; val h = (b.t - a.t) / 3_600_000.0; if (h <= 0 || h > 10.0 / 3600 || b.kmh.isNaN() || b.kw.isNaN()) continue
+                d += b.kmh * h; e += b.kw * h; if (d >= step && !b.lat.isNaN()) { val (x, y) = xy(b, o); out += Leg(x, y, (e / d * 100).toFloat()); d = 0.0; e = 0.0 } }
+            return out
+        }
+
+        /** How far (straight, km) you can go at [angle] off the way home and still get there: [road] = km left to drive, [home] = km (straight) to it. Null = not even home. */
+        fun reach(road: Double, home: Double, angle: Double): Double? { val s = road / 1.4; return if (s <= home) null else (s * s - home * home) / (2 * (s - home * cos(angle))) }
+
+        /** The sun's height in degrees, good to about one. */
+        fun sun(lat: Double, lon: Double, at: Long): Double {
+            val n = at / 86_400_000.0 - 10957.5; val r = Math.PI / 180; val g = (357.528 + .9856003 * n) * r
+            val l = (280.46 + .9856474 * n + 1.915 * sin(g) + .02 * sin(2 * g)) * r; val e = 23.439 * r
+            val ra = atan2(cos(e) * sin(l), cos(l)); val dec = asin(sin(e) * sin(l))
+            val hour = ((280.46061837 + 360.98564736629 * n + lon) % 360) * r - ra
+            return asin(sin(lat * r) * sin(dec) + cos(lat * r) * cos(dec) * cos(hour)) / r
         }
 
         /** The widest gap between cells (mV) under 30 kW or more: a weak cell drops furthest when it works hardest. */

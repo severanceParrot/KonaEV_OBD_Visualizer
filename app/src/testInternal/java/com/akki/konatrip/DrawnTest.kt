@@ -29,6 +29,38 @@ class DrawnTest {
     private val logged = CarFacts.Log(12.0, true, 40.0, listOf(.02, -.05, .7, .0), 37.0, 37.6, .4, 21.0, mapOf(true to (4..19).associateWith { if (it < 15) 41.0 else 18.0 }, false to (4..19).associateWith { 7.0 }),
         now - 3 * 86_400_000L to 90.0, listOf(EnergyUse(AIR, .4), EnergyUse(ROLLING, 1.1), EnergyUse(SPEEDING, .35), EnergyUse(CLIMATE, .43), EnergyUse(HILLS, -.1)))
     private val drive = CarFacts.of(Snap(car, LiveState(running = true, recording = true, car = car, trip = trips[0], kmh = 52.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged)
+    private val world = List(60) { i -> CarFacts.Leg(i * .16f + sin(i / 6.0).toFloat() * .5f, i * .07f + sin(i / 9.0).toFloat() * 1.2f, 13 + 9 * sin(i / 5.0).toFloat()) }.let { r ->
+        CarFacts.World(r.last().x, r.last().y, true, List(7) { n -> FloatArray(160) { i -> (if (i % 2 == 0) sin(n * 1.3) * i * .09 * (1 + n % 3) else sin(n * 1.3 + 1.57) * i * .07 * (1 + n % 3) + sin(i / 9.0) * .4).toFloat() } }, r, 5f) }
+    private fun scene(rpm: Int = 3310) = drive.let { CarFacts(true, 52.0, 51.0, it.soc, it.usual, it.kwh, it.aux, it.vsKm, it.why, backSoc = 70.0, toHome = true, tyres = it.tyres, cells = it.cells, log = CarFacts.Log(world = world), trip = it.trip, battC = 27 to 28, rpm = rpm) }
+    /** The scene's views, tapped through, and its start. */
+    @Test fun living() { for (dark in listOf(false, true)) for ((name, taps, back) in listOf(Triple("road", 0, false), Triple("road-back", 0, true), Triple("xray", 1, false), Triple("map", 2, false), Triple("route", 3, false), Triple("start", -1, false), Triple("swing", -2, false), Triple("parked", -3, false))) {
+        val b = Bitmap.createBitmap(1055, 631, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true); var t = 0f; var n = 0; val end = when (taps) { -1 -> 2f; -2 -> 4.4f; -3 -> 4f; else -> 12f }
+        while (t < end) { val moving = taps >= 0; if (n < taps && t > 6 + n * .1f) { art.tap(); n++ }
+            art.draw(c, Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, if (taps == -3) CarFacts(soc = 74.0) else scene(), dark, now = if (!moving) 0.0 to 0.0 else if (back) -31.0 to 41.0 else 51.0 to 52.0); t += .05f }
+        File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/living-$name${if (dark) "-night" else ""}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(name, (0 until 1055 step 4).any { x -> b.getPixel(x, 250) != b.getPixel(2, 620) }) } }
+
+    /** KONA_FILM=out.mp4 films the scene from start to charging, 30 pictures a second, on sample readings. */
+    @Test fun film() { val out = System.getenv("KONA_FILM") ?: return; val b = Bitmap.createBitmap(1054, 630, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        val ff = ProcessBuilder("ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1054x630", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "15", "-pix_fmt", "yuv420p", out).redirectErrorStream(true).redirectOutput(File("$out.log")).start()
+        val buf = java.nio.ByteBuffer.allocate(b.byteCount)
+        fun run(secs: Float, dark: Boolean, page: Int, d: (Int) -> CarFacts, taps: List<Float> = emptyList(), v0: Double = 0.0, kw: (Float) -> Double) { val art = CarArt(ctx.assets, wait = true); var v = v0; var n = 0; var km = 18.4
+            for (i in 0 until (secs * 30).toInt()) { val t = i / 30f; val p = kw(t); v = (v + (p - .0011 * v * v - 1.2 * (if (v > 1) 1 else 0)) / 30 / maxOf(4.0, v / 3.6 * 1.75) * 3.6 * .95).coerceIn(0.0, 130.0); km += v / 108000; if (n < taps.size && t > taps[n]) { art.tap(); n++ }
+                art.draw(c, Rect(0, 0, 1054, 505), t + 1, page, page, 9f, 1, 6, d((v * 62.5).toInt()), dark, now = d(0).let { if (page == CarArt.CHARGE) it.kw to 0.0 else p to v }); b.copyPixelsToBuffer(buf.apply { rewind() }); ff.outputStream.write(buf.array()) } }
+        fun pedal(t: Float) = when { t < 7 -> 0.4; t < 12 -> 72 * sin((t - 7) / 5 * 3.1416) + 6; t < 14 -> 11.0; t < 17 -> -48 * sin((t - 14) / 3 * 3.1416); else -> 26 + 34 * sin((t - 17) * 1.1) }
+        run(24f, true, CarArt.DRIVE, ::scene, listOf(18f)) { pedal(it) }
+        run(16f, false, CarArt.DRIVE, ::scene, listOf(5f, 7.6f, 11f), 60.0) { 20 + 38 * sin(it * 1.2) }
+        val ac = charging(false); val dc = charging(true); run(6f, false, CarArt.CHARGE, { ac }) { 0.0 }; run(6f, true, CarArt.CHARGE, { dc }) { 0.0 }
+        ff.outputStream.close(); assertEquals(0, ff.waitFor()) }
+
+    @Test fun reachAndSun() {
+        assertEquals(50.0, CarFacts.reach(140.0, 0.0, 1.0)!!, 1e-9); assertNull(CarFacts.reach(14.0, 11.0, 0.0)) // at home: half out, half back; too far: not at all
+        val on = CarFacts.reach(140.0, 30.0, 0.0)!!; val off = CarFacts.reach(140.0, 30.0, Math.PI)!!; assertEquals(65.0, on, 1e-9); assertEquals(35.0, off, 1e-9) // past home, and away from it: both ways add up to 100 km
+        fun at(h: Int, m: Int) = java.time.ZonedDateTime.of(2026, 12, 30, h, m, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        assertEquals(54.0, CarFacts.sun(12.97, 77.59, at(12, 23)), 1.0); assertEquals(0.0, CarFacts.sun(12.97, 77.59, at(18, 3)), 1.5); assertTrue(CarFacts.sun(12.97, 77.59, at(23, 0)) < -50)
+        val s = List(400) { i -> Sample(i * 1000L, lat = 13 + i * .0001, lon = 77.6, kmh = 40.0, kw = 6.0) }; val legs = CarFacts.legs(s, s[0], 4.4); assertTrue(legs.size in 30..50); assertEquals(15.0f, legs[3].use, .1f); assertEquals(0f, legs[3].x, 1e-3f)
+    }
+
     private fun charging(dc: Boolean) = car.copy(current = if (dc) -130.0 else -20.8).let { c -> CarFacts.of(Snap(c, LiveState(running = true, car = c, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 8.6, if (dc) 46.0 else 7.1, true)), trips, null), .9, emptyList(), false, logged) }
 
     private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0) {
@@ -41,23 +73,23 @@ class DrawnTest {
 
     @Test fun pages() { (0..5).forEach { shot("page$it", it, drive) } }
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
-    /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons. */
+    /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)
-        for (n in (0..8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
+        for (n in listOf(1, 2, 3, 4, 5, 8).map { "kona$it" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$n.png"); val z = b.height / 720f; val bg = b.getPixel(b.width - 3, 3)
             assertTrue("$n: page buttons", ((b.width - 285 * z).toInt() until b.width step 2).all { x -> (0 until (160 * z).toInt() step 2).all { y -> b.getPixel(x, y) == bg } }) } }
     private val brake = car.copy(current = -90.0).let { c -> CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 41.0), trips, null), .9, CarFacts.bars(log, 10.0), false, logged) }
     @Test fun wide() { (0..5).forEach { shot("wide$it", it, drive, 1280, 620) }; shot("small", CarArt.DRIVE, drive, 800, 480); shot("split", CarArt.DRIVE, drive, 520, 620); shot("small-cockpit", CarArt.COCKPIT, drive, 800, 480); shot("split-cockpit", CarArt.COCKPIT, brake, 520, 620, look = "Cockpit"); shot("small-cockpit2", CarArt.COCKPIT, drive, 800, 480, look = "Cockpit"); shot("wide6", CarArt.CHARGE, charging(false), 1280, 620) }
     @Test fun charging() { shot("charge", CarArt.CHARGE, charging(false)); shot("charge-dc", CarArt.CHARGE, charging(true), dark = true) }
     @Test fun nothingRead() { val none = CarFacts.of(Snap(CarData(), LiveState(), emptyList(), null), null, emptyList(), false); (0..6).forEach { shot("none$it", it, none) } }
 
-    @Test fun looks() { Prefs.LOOKS.forEachIndexed { i, n -> shot("look$i", 0, drive, 1055, 505, look = n); shot("look$i-night", 0, drive, 1055, 505, dark = true, look = n); shot("look$i-back", 0, brake, 1055, 505, look = n)
-        shot("look$i-start", 0, drive, 1055, 505, at = 1.6f, look = n); shot("look$i-none", 0, CarFacts(), 1055, 505, look = n); shot("look$i-split", 0, drive, 520, 620, look = n) } }
+    @Test fun looks() { Prefs.LOOKS.forEachIndexed { i, n -> shot("look$i", CarArt.COCKPIT, drive, 1055, 505, look = n); shot("look$i-night", CarArt.COCKPIT, drive, 1055, 505, dark = true, look = n); shot("look$i-back", CarArt.COCKPIT, brake, 1055, 505, look = n)
+        shot("look$i-start", CarArt.COCKPIT, drive, 1055, 505, at = 1.6f, look = n); shot("look$i-none", CarArt.COCKPIT, CarFacts(), 1055, 505, look = n); shot("look$i-split", CarArt.COCKPIT, drive, 520, 620, look = n) } }
 
     /** Under Android Auto's floating bar (the bottom fifth of the Kona's screen) the background carries on: no edge where our area ends. */
     @Test fun underTheBar() { for (dark in listOf(false, true)) { val n = if (dark) "-night" else ""
-        Prefs.LOOKS.forEachIndexed { i, l -> shot("bar$i$n", 0, drive, 1055, 505, dark = dark, look = l, bar = 126); shot("bar$i-back$n", 0, brake, 1055, 505, dark = dark, look = l, bar = 126) }
-        (1..5).forEach { shot("barpage$it$n", it, drive, 1055, 505, dark = dark, bar = 126) }
-        for (f in Prefs.LOOKS.indices.flatMap { listOf("bar$it$n", "bar$it-back$n") } + (1..5).map { "barpage$it$n" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$f.png")
+        Prefs.LOOKS.forEachIndexed { i, l -> shot("bar$i$n", CarArt.COCKPIT, drive, 1055, 505, dark = dark, look = l, bar = 126); shot("bar$i-back$n", CarArt.COCKPIT, brake, 1055, 505, dark = dark, look = l, bar = 126) }
+        shot("barpage6$n", CarArt.CHARGE, charging(dark), 1055, 505, dark = dark, bar = 126); listOf(0, 2, 3, 4, 5).forEach { shot("barpage$it$n", it, drive, 1055, 505, dark = dark, bar = 126) }
+        for (f in Prefs.LOOKS.indices.flatMap { listOf("bar$it$n", "bar$it-back$n") } + listOf(0, 2, 3, 4, 5, 6).map { "barpage$it$n" }) { val b = android.graphics.BitmapFactory.decodeFile("build/outputs/drawn/$f.png")
             fun far(x: Int) = (0..16 step 8).maxOf { s -> kotlin.math.abs((b.getPixel(x, 500) shr s and 255) - (b.getPixel(x, 509) shr s and 255)) }
             assertTrue(f, (4 until 1055 step 10).count { far(it) < 24 } > 80) } } }
 

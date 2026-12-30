@@ -66,7 +66,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     @Volatile private var log = CarFacts.Log()
     @Volatile private var loading = false
     private var past: CarFacts.Log? = null // from the last trips and charges, read when the screen opens
-    private var home: Sample? = null
+    private var home: Sample? = null; private var roads: Pair<Sample, List<FloatArray>>? = null // driven lately, measured from home (or the last place)
     private var barsAt = 0L
     private var tallyAt = 0L
 
@@ -121,9 +121,11 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         if (abs(velocityX) > 600 && abs(velocityX) > abs(velocityY)) go(if (velocityX < 0) 1 else -1)
     }
 
-    /** A tap on Power and speed goes to its next look. */
+    /** A tap on Power and speed goes to its next look, one on Drive to the next view of the scene. */
     override fun onClick(x: Float, y: Float) {
-        if (page != CarArt.COCKPIT || t - movedAt < 1f) return
+        if (t - movedAt < 1f) return
+        if (page == CarArt.DRIVE) return art.tap()
+        if (page != CarArt.COCKPIT) return
         look = (look + 1).mod(Prefs.LOOKS.size); Prefs.setLook(carContext, look)
     }
 
@@ -156,7 +158,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
                     bars = CarFacts.bars(now, CarFacts.window)
                     val old = past ?: history(s.trips).also { past = it }
                     log = CarFacts.Log(trip?.let { CarFacts.backKm(now, it.km, home) }, home != null, CarFacts.sagMv(now) ?: old.sagMv, old.leaks, old.bestPsi, old.capacity, old.parkedPct, old.fastRate, old.curves,
-                        CarStore.lastCharge(carContext), trip?.let { energyUses(now, it) })
+                        CarStore.lastCharge(carContext), trip?.let { energyUses(now, it) }, world(now, trip?.km ?: 0.0))
                     if (slow) sinceCharge(carContext, car)?.let { (a, b) -> tally = a; b?.let { aux = it } }
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
@@ -164,25 +166,31 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         look = Prefs.look(carContext) // it can be changed on the phone too
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null
-        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.COCKPIT, -1) }
+        if (on != charging) { charging = on; if (on) show(CarArt.CHARGE, 1) else if (page == CarArt.CHARGE) show(CarArt.DRIVE, -1) }
     }
 
     /** What the last 25 trips and 20 charges say; a second or two of reading. */
     private fun history(trips: List<TripSummary>): CarFacts.Log {
-        val psi = ArrayList<Pair<Long, List<Double>>>(); val ends = ArrayList<Sample>(); var sag: Double? = null
+        val seen = ArrayList<List<Sample>>(); val psi = ArrayList<Pair<Long, List<Double>>>(); val ends = ArrayList<Sample>(); var sag: Double? = null
         for (t in trips.take(25)) runCatching {
-            val all = TripStore.rawSamples(carContext, t.id)
+            val all = TripStore.rawSamples(carContext, t.id); seen += all.filter { !it.lat.isNaN() }
             startPsi(all)?.let { psi += t.start to it }
             all.filter { !it.lat.isNaN() }.let { if (it.isNotEmpty()) { ends += it.first(); ends += it.last() } }
             if (sag == null) sag = CarFacts.sagMv(all)
         }
-        home = CarFacts.home(ends)
-        val charges = ChargeLog.list(carContext); val seen = charges.filter { !it.live }.take(20).map { it to ChargeLog.readings(carContext, it) }
-        val caps = seen.mapNotNull { CarFacts.capacity(it.second) }.take(3).sorted()
+        home = CarFacts.home(ends); (home ?: ends.firstOrNull())?.let { o -> roads = o to seen.map { CarFacts.line(it, o) } }
+        val charges = ChargeLog.list(carContext); val filled = charges.filter { !it.live }.take(20).map { it to ChargeLog.readings(carContext, it) }
+        val caps = filled.mapNotNull { CarFacts.capacity(it.second) }.take(3).sorted()
         val fast = charges.filter { it.dc && it.price != null && it.kwh > 1 }
         return CarFacts.Log(null, home != null, sag, CarFacts.leaks(psi), psi.maxOfOrNull { it.second.average() }, caps.getOrNull(caps.size / 2), CarFacts.parkedPct(trips, charges),
             if (fast.isEmpty()) null else fast.sumOf { it.price!! } / fast.sumOf { it.kwh },
-            seen.groupBy { it.first.dc }.mapValues { (_, l) -> CarFacts.curve(l.flatMap { it.second }) })
+            filled.groupBy { it.first.dc }.mapValues { (_, l) -> CarFacts.curve(l.flatMap { it.second }) })
+    }
+
+    private fun world(s: List<Sample>, km: Double): CarFacts.World? {
+        val me = s.lastOrNull { !it.lat.isNaN() } ?: return null; val o = home ?: s.first { !it.lat.isNaN() }; val (x, y) = CarFacts.xy(me, o)
+        val lines = roads?.let { (from, l) -> val (dx, dy) = CarFacts.xy(from, o); if (from === o) l else l.map { a -> FloatArray(a.size) { i -> a[i] + if (i % 2 == 0) dx else dy } } }.orEmpty()
+        return CarFacts.World(x, y, home != null, lines, CarFacts.legs(s, o, km), CarFacts.sun(me.lat, me.lon, System.currentTimeMillis()).toFloat())
     }
 
     private fun draw() {

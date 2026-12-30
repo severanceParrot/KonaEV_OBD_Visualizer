@@ -1,5 +1,5 @@
 # finished renders -> the app's webp pictures: shadow haze trimmed, edges faded so no picture border shows
-import shutil, sys
+import os, shutil, sys
 import numpy as np
 from PIL import Image
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +18,9 @@ def do(src,dst,size=None,q=88,kind=''):
     r.save(out+dst+'.webp',quality=q,alpha_quality=90,method=4)
 if __name__=='__main__':
     P=lambda n:hi+n+'.png'
+    if len(sys.argv)>3: # scene.py's
+        J=[(P(n),n,None,88,k) for n,k in [(v+x,k) for v in ('chase','xray') for x,k in (('',''),('-tail','pack'),('-ghost','ghost'),('-pack0','pack'),('-pack1','pack'))]+[('front-head','pack'),('xray-shadow','')]]+[(path+'%03d.png'%i,'s%02d'%i,None,78,'') for i in range(69) if os.path.exists(path+'%03d.png'%i)]
+        with ThreadPoolExecutor(4) as ex: list(ex.map(lambda j:do(*j),J)); sys.exit()
     J=[(P(n),n,None,90,k) for n,k in (('top',''),('behind',''),('front',''),('brake','pack'),('cable','cable'),('ghost','ghost'),('pack0','pack'),('pack1','pack'))]+[(P('shadow'),'shadow',(480,384),85,'')]
     J+=[(path+'%03d.png'%i,'f%03d'%i,None,80,'') for i in range(133)]
     with ThreadPoolExecutor(4) as ex: list(ex.map(lambda j:do(*j),J))
