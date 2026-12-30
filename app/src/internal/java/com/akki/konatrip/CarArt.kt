@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -212,12 +213,12 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     }
 
     /** Lane marks, and the power in use as a path ahead of the car: blue = being spent, running away; green = coming back, running in. */
-    private fun lanes(c: Canvas, at: RectF, a: Float) {
+    private fun lanes(c: Canvas, at: RectF, a: Float, right: Float = m, floor: Float = min(at.bottom, meter() - 26)) {
         // the camera the behind picture was rendered with: 21° down, 10 m from a point .72 m up, 26° wide
         fun pt(x: Float, y: Float): Pair<Float, Float> { val ry = 9.336f + y; val dep = ry * .9336f + 4.304f * .3584f; val up = ry * .3584f - 4.304f * .9336f
             return at.left + at.width() * (.5f + x / dep / .4617f) to at.top + at.height() * (.5f - up / dep / .4617f * 1.25f) }
         fun quad(x: Float, hw: Float, y0: Float, y1: Float, paint: Paint) { path.rewind(); val q = listOf(pt(x - hw, y0), pt(x - hw, y1), pt(x + hw, y1), pt(x + hw, y0)); q.forEachIndexed { i, (px, py) -> if (i == 0) path.moveTo(px, py) else path.lineTo(px, py) }; path.close(); c.drawPath(path, paint) }
-        c.save(); val floor = min(at.bottom, meter() - 26); c.clipRect(0f, 0f, m, floor)
+        c.save(); c.clipRect(0f, 0f, right, floor)
         val edge = ink(if (k === day) 0xFFDFE1E3.toInt() else 0xFF1D1F22.toInt(), a); quad(0f, 1.78f, -4.5f, 14f, edge)
         for (x in listOf(-1.78f, 1.78f)) { var y = -4.5f - road % 6; while (y < 14) { quad(x, .055f, max(y, -4.5f), y + 3, ink(k.lane, a)); y += 6 } }
         val reach = (abs(power) / 100).coerceAtMost(1f).pow(.6f) * 10.5f
@@ -228,8 +229,8 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
                 listOf(-.7f to 0f, 0f to .55f, .7f to 0f, .7f to .28f, 0f to .83f, -.7f to .28f).forEachIndexed { i, (x, o) -> pt(x, y + if (power > 0) o else .83f - o).let { (px, py) -> if (i == 0) path.moveTo(px, py) else path.lineTo(px, py) } }
                 path.close(); c.drawPath(path, ink(col, .75f * a * end)); y += 1.5f } }
         c.restore()
-        p.reset(); p.shader = LinearGradient(0f, floor - 60, 0f, floor, k.bg and 0xFFFFFF, k.bg, Shader.TileMode.CLAMP); c.drawRect(0f, floor - 60, m, floor + 1, p); p.reset()
-        val top = at.top.coerceAtLeast(0f); val far = pt(0f, 13f).second; p.reset(); p.shader = LinearGradient(0f, max(far, top) - 4, 0f, max(far, top) + 120, k.bg, k.bg and 0xFFFFFF, Shader.TileMode.CLAMP); c.drawRect(0f, 0f, m, max(far, top) + 120, p); p.reset(); p.isAntiAlias = true
+        p.reset(); p.shader = LinearGradient(0f, floor - 60, 0f, floor, k.bg and 0xFFFFFF, k.bg, Shader.TileMode.CLAMP); c.drawRect(0f, floor - 60, right, floor + 1, p); p.reset()
+        val top = at.top.coerceAtLeast(0f); val far = pt(0f, 13f).second; p.reset(); p.shader = LinearGradient(0f, max(far, top) - 4, 0f, max(far, top) + 120, k.bg, k.bg and 0xFFFFFF, Shader.TileMode.CLAMP); c.drawRect(0f, 0f, right, max(far, top) + 120, p); p.reset(); p.isAntiAlias = true
     }
 
     // ---- pieces
@@ -316,30 +317,44 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
         themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark), step, restart); if (a < 1) c.restore()
     }
 
-    /** The look the page has unless you pick another: two flat dials and the same cards as every other page. */
+    /**
+     * The look the page has unless you pick another, laid out like a Tesla's driver display: one open dial with the speed over the car on its road,
+     * the speed's arc up the left side and the power's down the right (blue out, green back in), the energy beside it and the car's figures opposite.
+     */
     private fun standard(c: Canvas, d: CarFacts) {
-        title(c, "Power and speed"); val on = d.linked; val home = power < -2; val low = if (wide) h - 20 else rows(1) - 14
-        val r = min((m - (if (wide) 48 else 84)) / 3.2f, (low - if (wide) 84f else CORNER_H + 10) / 2); val r2 = r * .6f; val x2 = 32 + 2 * r + 20 + r2 // beside the speed, the power; above that, the peak
-        plain(c, 32 + r, low - r, r, 0, if (Units.mi) 100 else 160, Units.spd(speed.toDouble()).toFloat(), k.ink, Units.sU, "", on, (0..160 step 20).toList())
-        plain(c, x2, low - r2, r2, -60, 100, power, if (home) k.green else k.blue, "kW", if (home) "Back in" else "Used", on, listOf(-60, -30, 0, 50, 100))
-        val y = low - 2 * r2 - 46; val v = if (home) back else top; figure(c, if (on) "${v.roundToInt()}" else "–", if (home) "Wh" else "kW", x2 - r2 + 8, y - 34, 70f, max = 2 * r2)
-        text(c, if (home) "back this slowdown" else "peak of this pull", x2 - r2 + 8, y, 25f, max = 2 * r2)
-        facts(c, Fact("Battery", whole(d.soc), "%", (d.soc ?: 99.0) <= 20, if (d.soc == null) "Shows once the car answers" else "Left now", d.soc?.div(100)), Fact("Range", whole(d.range?.let(Units::d)), Units.dU, note = "At the way you're driving"),
-            Fact("Average use", d.trip?.per100?.let { Units.ef(it) } ?: "–", Units.eU, note = if (d.trip?.done == true) "On your last trip" else "On this trip"))
+        title(c, "Power and speed"); val on = d.linked; val home = power < -2; val low = if (wide) h - 14 else rows(1) - 10
+        val r = min(if (wide) 340f else w / 2 - 28, (low - if (wide) 22f else 118f) / 2); val x = w / 2; val y = low - r
+        // the car on its road, fading out at the dial's edge and under the speed
+        c.save(); path.rewind(); path.addCircle(x, y, r - 30, Path.Direction.CW); c.clipPath(path)
+        val cw = r * 1.24f; val floor = y + r * .7f; val at = RectF(x - cw / 2, floor - cw * .69f, x + cw / 2, floor + cw * .11f); lanes(c, at, 1f, x + r, floor); image(c, still("behind"), at, 1f); image(c, still("brake"), at, brake); c.restore()
+
+        val v = Units.spd(speed.toDouble()).toFloat(); val most = if (Units.mi) 100 else 160
+        side(c, x, y, r, 140f, 118f, 0, most, v, k.ink, on, if (Units.mi) listOf(0, 50, 100) else listOf(0, 40, 80, 120, 160)); side(c, x, y, r, 40f, -118f, -60, 100, power, if (home) k.green else k.blue, on, listOf(-60, 0, 50, 100))
+        text(c, if (on) "${v.roundToInt()}" else "–", x, y - r * .34f, r * .45f, k.ink, 0, bold = true); text(c, Units.sU, x, y - r * .23f, 26f, align = 0)
+        text(c, if (on) "${abs(power).roundToInt()} kW" + if (home) " back in" else "" else "– kW", x, y + r * .93f, 32f, if (!on) k.soft else if (home) k.green else k.blue, 0, bold = true)
+
+        val use = d.trip?.per100?.let { Units.ef(it) } ?: "–"; val peak = if (on) "${(if (home) back else top).roundToInt()}" else "–"
+        if (!wide) return facts(c, Fact("Battery", whole(d.soc), "%", (d.soc ?: 99.0) <= 20), Fact("Range", whole(d.range?.let(Units::d)), Units.dU), Fact("Average use", use, Units.eU))
+        val side = x - r - 32 - 26; val right = w - 32 - side; val top = CORNER_H + 46
+        figure(c, use, Units.eU, 32f, top + 14, 62f, max = side); text(c, if (d.trip?.done == true) "Average on your last trip" else "Average on this trip", 32f, top + 50, 25f, max = side)
+        text(c, "Green: less than you usually use", 32f, top + 80, 22f, max = side)
+        bars(c, d, 32f, top + 104, side, h - top - 164, short = true)
+        figure(c, whole(d.soc), "%", right, top + 14, 62f, color = if ((d.soc ?: 99.0) <= 20) k.amber else k.ink); pill(c, right, top + 34, side, 14f, k.line); pill(c, right, top + 34, side * ((d.soc ?: 0.0) / 100 * grow).toFloat(), 14f, if ((d.soc ?: 99.0) <= 20) k.amber else k.green)
+        val list = listOf(Triple("Range", whole(d.range?.let(Units::d)), Units.dU), Triple(if (d.trip?.done == true) "Last trip" else "This trip", d.trip?.let { away(it.km) } ?: "–", Units.dU), Triple(if (home) "Back this slowdown" else "Peak of this pull", peak, if (home) "Wh" else "kW"))
+        val y0 = top + 66; val high = (h - 24 - y0) / 3
+        list.forEachIndexed { i, (n, a, u) -> val ly = y0 + i * high; if (i > 0) bar(c, right, ly, side, 1.5f, k.line); text(c, n, right, ly + 42, 25f, max = side); figure(c, a, u, right, ly + 98, 50f, max = side) }
     }
-    /** A flat dial on a card: figures at [named], [word] in the opening at the bottom, the stretch from zero to [v] laid along its edge, and a needle. */
-    private fun plain(c: Canvas, x: Float, y: Float, r: Float, lo: Int, hi: Int, v: Float, color: Int, unit: String, word: String, on: Boolean, named: List<Int>) {
-        fun at(q: Float) = 135 + 270 * ((q - lo) / (hi - lo)).coerceIn(0f, 1f)
+    /** One side of the dial: an arc from [from], [turn] degrees long, filled from zero to [v], a soft light behind the filled stretch and figures inside. */
+    private fun side(c: Canvas, x: Float, y: Float, r: Float, from: Float, turn: Float, lo: Int, hi: Int, v: Float, color: Int, on: Boolean, named: List<Int>) {
+        fun at(q: Float) = from + turn * ((q - lo) / (hi - lo)).coerceIn(0f, 1f)
         fun px(r: Float, a: Float) = x + r * cos(Math.toRadians(a.toDouble())).toFloat()
         fun py(r: Float, a: Float) = y + r * sin(Math.toRadians(a.toDouble())).toFloat()
-        c.drawCircle(x, y, r, ink(k.card)); val wide = r * .085f; val mid = r - 14 - wide / 2; ring(c, x, y, mid, 135f, 270f, wide, k.line)
-        val zero = at(0f); val a = mix(zero, at(v), grow); if (on) ring(c, x, y, mid, min(zero, a), abs(a - zero), wide, color)
-        val z = max(.8f, r / 262); val inner = mid - wide / 2
-        for (q in lo..hi step 5) { val big = q in named; if (!big && q % 10 != 0) continue; val g = at(q.toFloat()); stroke(c, (if (big) 4 else 2) * z, k.mid, if (big) 1f else .6f, px(inner - 6, g), py(inner - 6, g), px(inner - (if (big) 20 else 14) * z, g), py(inner - (if (big) 20 else 14) * z, g))
-            if (big) { val f = fade; if (on) fade *= ((abs(g - a) - 7) / 7).coerceIn(0f, 1f) // a figure clears out of the needle's way
-                text(c, "${abs(q)}", px(inner - 46 * z, g), py(inner - 46 * z, g) + 9 * z, 25 * z, if (q < 0) k.green else k.soft, 0); fade = f } }
-        if (on) stroke(c, 8 * z, color, 1f, px(r * .56f, a), py(r * .56f, a), px(r - 7, a), py(r - 7, a))
-        text(c, if (on) "${abs(v).roundToInt()}" else "–", x, y + r * .15f, r * .44f, k.ink, 0, bold = true); text(c, unit, x, y + r * .33f, max(22f, r * .11f), align = 0); text(c, word, x, y + r * .8f, 25f, k.ink, 0)
+        val wide = 18f; val mid = r - wide / 2; ring(c, x, y, mid, min(from, from + turn), abs(turn), wide, k.line)
+        val zero = at(0f); val a = mix(zero, at(v), grow)
+        if (on) { val glow = r * .22f; val edge = r - wide; val soft = color and 0xFFFFFF; p.shader = RadialGradient(x, y, edge, intArrayOf(soft, soft, color), floatArrayOf(0f, 1 - glow / edge, 1f), Shader.TileMode.CLAMP)
+            ring(c, x, y, edge - glow / 2, min(zero, a), abs(a - zero), glow, color, .22f); p.shader = null; ring(c, x, y, mid, min(zero, a), abs(a - zero), wide, color); stroke(c, 6f, color, 1f, px(r - 52, a), py(r - 52, a), px(r, a), py(r, a)) }
+        for (q in named) { val g = at(q.toFloat()); val f = fade; if (on) fade *= ((abs(g - a) - 5) / 5).coerceIn(0f, 1f); text(c, "${abs(q)}", px(r - 46, g), py(r - 46, g) + 9, 24f, if (q < 0) k.green else k.soft, 0); fade = f }
+        if (lo < 0) stroke(c, 4f, k.ink, 1f, px(r - wide - 4, zero), py(r - wide - 4, zero), px(r + 2, zero), py(r + 2, zero))
     }
 
     /** Two round instruments, dark on a pale ground by day: power on the left (green side = going back in), speed on the right, the battery between them. */
@@ -460,13 +475,13 @@ class CarArt(private val assets: AssetManager, private val wait: Boolean = false
     }
 
     /** Each stretch of road against your usual: up = took less, down = took more. */
-    private fun bars(c: Canvas, d: CarFacts, x: Float, y: Float, w: Float, h: Float) {
+    private fun bars(c: Canvas, d: CarFacts, x: Float, y: Float, w: Float, h: Float, short: Boolean = false) {
         val mid = y + h * .52f; val st = w / BARS; val u = d.usual; val each = CarFacts.window / BARS
         d.bars.takeLast(BARS).forEachIndexed { i, v -> val off = 1 - (v ?: return@forEachIndexed) / (u ?: return@forEachIndexed); val on = out(grow * 2.2f - i * .04f)
             val b = (off * h * .5).toFloat().coerceIn(-h * .36f, h * .5f) * on; bar(c, x + i * st, if (b > 0) mid - 3 - b else mid + 3, st - 5, abs(b), if (b > 0) k.green else k.mid) }
         bar(c, x, mid - 1, w - 5, 2f, k.ink, .6f)
         if (u == null || d.bars.all { it == null }) text(c, "Shows as you drive", x + w / 2, mid - 24, 25f, align = 0)
-        else text(c, "Green: less energy than usual", x + w / 2, y + h + 12, 22f, align = 0)
+        else if (!short) text(c, "Green: less energy than usual", x + w / 2, y + h + 12, 22f, align = 0)
         text(c, "${Units.d(each * BARS).roundToInt()} ${Units.dU} ago", x, y + h + 12, 22f); text(c, "now", x + w - 5, y + h + 12, 22f, align = 1)
     }
     /** What the battery still holds against new, as big as it gets; the rest is what could wear it down. */
