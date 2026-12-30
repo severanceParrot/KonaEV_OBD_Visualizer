@@ -60,13 +60,13 @@ fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = 
     }
     PowerPanel(s.car.powerKw)
     snap.rangeWhy?.let { Chip(it, if ("−" in it) Amber else Green, big = true) }
-    MyReadings((DRIVING + pins).distinctBy(Dash::id), snap, trips)
+    MyReadings((DRIVING + pins).distinctBy(Dash::id), snap)
     LiveGraph(past)
     AllReadings(car, pins.map(Dash::id).toSet())
 }
 
-private const val OUT_KW = 100.0 // a fixed scale: the car's own limits move with speed and temperature, so a bar scaled to them says nothing
-private const val IN_KW = 60.0
+private val OUT_KW get() = Cars.now.motorKw // a fixed scale: the car's own limits move with speed and temperature, so a bar scaled to them says nothing
+private val IN_KW get() = OUT_KW * .6
 
 /** Power now, in words and as a bar: left of the mark braking fills the battery, right of it driving empties it. */
 @Composable

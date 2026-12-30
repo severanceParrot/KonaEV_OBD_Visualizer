@@ -39,7 +39,7 @@ object TripExport {
         "soh" to "Battery health (state of health), %",
     )
 
-    private val ABOUT = "Kona Trips export. Car: Hyundai Kona Electric, ${CAPACITY_KWH} kWh usable battery. " +
+    private val ABOUT get() = "Kona Trips export. Car: ${Cars.now.make} ${Cars.now.title}, $CAPACITY_KWH kWh battery. " +
         "Samples are logged about 3 times a second while the car answers the OBD dongle; fast values (power, voltage, current, " +
         "battery temperatures, cell min/max, 12 V) every sample, slower ones (outside/cabin temperature, tyres, odometer, health) " +
         "about every 8 seconds, so carry the last value forward. Trip energy = power integrated over time."
@@ -112,13 +112,13 @@ object TripExport {
     private fun dir(c: Context) = File(c.filesDir, "export").apply { deleteRecursively(); mkdirs() }
     private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(t))
 
-    fun tripFile(c: Context, t: TripSummary) = File(dir(c), "kona-trip-${stamp(t.start)}.json").apply { writeText(json(c, t).toString(1)) }
+    fun tripFile(c: Context, t: TripSummary) = File(dir(c), "${Cars.now.short.lowercase()}-trip-${stamp(t.start)}.json").apply { writeText(json(c, t).toString(1)) }
 
-    fun tripCsv(c: Context, t: TripSummary) = File(dir(c), "kona-trip-${stamp(t.start)}.csv").apply { writeText(csv(c, t)) }
+    fun tripCsv(c: Context, t: TripSummary) = File(dir(c), "${Cars.now.short.lowercase()}-trip-${stamp(t.start)}.csv").apply { writeText(csv(c, t)) }
 
     /** One zip: README, a summary row per trip, each trip's raw samples, charges, charge curves and the logbook. */
     fun allFile(c: Context): File {
-        val f = File(dir(c), "kona-trips-export-${stamp(System.currentTimeMillis())}.zip")
+        val f = File(dir(c), "${Cars.now.short.lowercase()}-trips-export-${stamp(System.currentTimeMillis())}.zip")
         val trips = TripStore.list(c).sortedBy { it.start }
         ZipOutputStream(f.outputStream()).use { z ->
             fun put(name: String, text: String) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
@@ -138,7 +138,7 @@ object TripExport {
             trips.forEach { t -> TripStore.csvFile(c, t.id).takeIf { it.exists() }?.let { put("trips/${t.id}.csv", it) }
                 TripStore.rawFile(c, t.id).takeIf { it.exists() }?.let { put("undecoded/${t.id}.txt", it) }
                 put("spreadsheets/${stamp(t.start)}.csv", csv(c, t)) }
-            File(c.filesDir, "charges.csv").takeIf { it.exists() }?.let { put("charges.csv", "start,end,socFrom,socTo,kwh,peakKw,live,price,place\n" + it.readText()) }
+            File(Cars.dir(c), "charges.csv").takeIf { it.exists() }?.let { put("charges.csv", "start,end,socFrom,socTo,kwh,peakKw,live,price,place\n" + it.readText()) }
             ChargeLog.readingsDir(c).listFiles().orEmpty().filter { it.isFile }.forEach { put("charge-readings/${it.name}", it) }
             Logbook.file(c).takeIf { it.exists() }?.let { put("logbook.json", it) }
         }

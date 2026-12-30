@@ -79,6 +79,23 @@ class ScreensTest {
     @Test @Config(sdk = [34], qualifiers = "w384dp-h2700dp-xxhdpi")
     fun battery() { maintenanceData(); page("battery", Page.HEALTH) { HealthScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
 
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
+    fun cars() = page("cars", Page.CARS) { CarsScreen() }
+
+    /** What a Tiago sends, on the pages that change for it. */
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
+    fun tiago() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>(); Cars.choose(ctx, CarModel.TIAGO24)
+        try {
+            val t = CarData(socBms = 74.5, socDisplay = 74.5, soh = 97.0, voltage = 329.0, current = 24.0, battMinC = 29, battMaxC = 31, inletC = 28, cellMinV = 3.281, cellMaxV = 3.292, cellMinNo = 41, cellMaxNo = 7, odoKm = 18234)
+            CarStore.save(ctx, t)
+            page("tiago_cars", Page.CARS) { CarsScreen() }
+            page("tiago_home", Page.HOME) { HomeScreen(LiveState(), t, now, go = {}) }
+            page("tiago_health", Page.HEALTH) { HealthScreen(LiveState(), t, now) }
+            page("tiago_drive", Page.DRIVE) { DriveScreen(LiveState(running = true, car = t, kmh = 42.0), t) }
+        } finally { Cars.choose(ctx, CarModel.KONA39) }
+    }
+
     /** The camera's moves end where they should, turn back half way, and come to rest. */
     @Test fun stageMoves() {
         val s = Stage(false)

@@ -96,8 +96,8 @@ object Widgets {
 
     val all: List<Widget> = listOf(
         // ---- Car ----
-        Widget("carpic", "Car picture", "Car") { s -> Reading("Kona Electric", "", if (s.ready) "Ready" else null) },
-        Widget("model", "Car model", "Car") { Reading("Kona Electric", "", "${f(CAPACITY_KWH)} kWh battery") },
+        Widget("carpic", "Car picture", "Car") { s -> Reading(Cars.now.title, "", if (s.ready) "Ready" else null) },
+        Widget("model", "Car model", "Car") { Reading(Cars.now.title, "", "${f(CAPACITY_KWH)} kWh battery") },
         Widget("status", "Status", "Car") { s ->
             Reading(when { s.live.charge != null -> "Charging"; s.live.recording -> "Driving"; s.ready -> "Ready"; else -> "Parked" })
         },
@@ -146,13 +146,16 @@ object Widgets {
         },
         tyre(0), tyre(1), tyre(2), tyre(3),
     )
+    /** What only a car that [CarModel.sendsAll] can fill. */
+    private val FULL_ONLY = setOf("cellmap", "cycles", "outside", "cabin", "tyres", "tyretemps", "tyre0", "tyre1", "tyre2", "tyre3")
+    /** The readings to choose from for the car in use. */
+    val offered get() = if (Cars.now.sendsAll) all else all.filter { it.id !in FULL_ONLY }
     private val byId = all.associateBy { it.id }
     /** Ids from 0.31, when trip readings followed the trip being driven, else the last one. */
     private val OLD = mapOf("trip.km" to "last.km", "trip.eff" to "last.eff", "trip.time" to "last.drive", "trip.energy" to "last.kwh",
         "trip.speed" to "last.speed", "trip.score" to "last.score")
     fun alias(id: String) = OLD[id] ?: id
     fun get(id: String) = byId[id]
-    val groups get() = all.map { it.group }.distinct()
 }
 
 /** One page of the car screen: one of the four built-in pages, or your own page of readings. */
@@ -165,37 +168,22 @@ data class CarPage(val builtin: String? = null, val title: String = "", val tile
  * Stored as plain text: the phone as "id,id,…", the car as one page per line ("p.car", or "c|Title|id,id,…").
  */
 object Dash {
-    /**
-     * Phone dashboard entries are "id", or "id:l" / "id:r" / "id:w" to pin it to the left or right half, or full width.
-     * Plain ids fill the next free half. Big sections are always full width.
-     */
+    /** Phone dashboard entries are "id", or "id:w" for full width. ":l" and ":r", from when halves were pinned to a side, now read as a half. Big sections are always full width. */
     fun id(t: String) = t.substringBefore(':')
-    fun place(t: String) = t.substringAfter(':', "")
-    fun placed(t: String, p: String) = if (p.isEmpty()) id(t) else "${id(t)}:$p"
+    fun wide(t: String) = Widgets.get(id(t))?.big == true || t.endsWith(":w")
+    fun sized(t: String, wide: Boolean) = if (wide) "${id(t)}:w" else id(t)
 
-    /** One row of the phone dashboard: a full width item, or a left and a right half (either may be empty). */
-    data class Line(val left: String? = null, val right: String? = null, val full: String? = null)
-
-    fun rows(tokens: List<String>): List<Line> {
-        val out = mutableListOf<Line>(); var open: String? = null // a left half waiting for its right
-        fun flush() { open?.let { out += Line(left = it) }; open = null }
-        tokens.forEach { t ->
-            val i = id(t); val w = Widgets.get(i) ?: return@forEach
-            when {
-                w.big || place(t) == "w" -> { flush(); out += Line(full = i) }
-                place(t) == "l" -> { flush(); open = i }
-                open != null -> { out += Line(open, i); open = null }
-                place(t) == "r" -> out += Line(right = i)
-                else -> open = i
-            }
+    /** What goes where, two halves to a row: each id and whether it fills its row. A half with no neighbour fills it too, so there are never holes. */
+    fun flow(tokens: List<String>): List<Pair<String, Boolean>> {
+        val l = tokens.filter { Widgets.get(id(it)) != null }; val out = mutableListOf<Pair<String, Boolean>>(); var i = 0
+        while (i < l.size) {
+            if (!wide(l[i]) && i + 1 < l.size && !wide(l[i + 1])) { out += id(l[i]) to false; out += id(l[i + 1]) to false; i += 2 } else { out += id(l[i]) to true; i++ }
         }
-        flush(); return out
+        return out
     }
-    /** Where each id ends up: "l", "r" or "w". */
-    fun sides(tokens: List<String>) = rows(tokens).flatMap { l -> listOfNotNull(l.left?.to("l"), l.right?.to("r"), l.full?.to("w")) }.toMap()
 
     /** Your own readings, pinned on Live. */
-    val PHONE_DEFAULT = listOf("soh", "odo", "outside", "cabin")
+    val PHONE_DEFAULT get() = listOf("soh", "odo") + if (Cars.now.sendsAll) listOf("outside", "cabin") else listOf("batt", "cells")
     val BUILTIN = linkedMapOf("p.car" to "Car", "p.trip" to "Current trip", "p.range" to "Range since full charge", "p.tyres" to "Tyres and temperatures")
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */
@@ -204,7 +192,7 @@ object Dash {
     const val MAX_PAGES = 4
 
     fun encodePhone(ids: List<String>) = ids.joinToString(",")
-    fun decodePhone(s: String?) = s?.split(',')?.map { placed(Widgets.alias(id(it)), place(it)) }?.filter { Widgets.get(id(it)) != null }
+    fun decodePhone(s: String?) = s?.split(',')?.map { sized(Widgets.alias(id(it)), it.endsWith(":w")) }?.filter { Widgets.get(id(it)) != null }
         ?.distinctBy { id(it) }?.takeIf { it.isNotEmpty() } ?: PHONE_DEFAULT
 
     fun encodeCar(pages: List<CarPage>) = pages.joinToString("\n") { p ->
@@ -218,7 +206,7 @@ object Dash {
         }
     }?.takeIf { it.isNotEmpty() } ?: CAR_DEFAULT
 
-    private fun p(c: Context) = c.getSharedPreferences("dash", Context.MODE_PRIVATE)
+    private fun p(c: Context) = Cars.prefs(c, "dash") // each car its own: they don't send the same readings
     fun phone(c: Context) = decodePhone(p(c).getString("phone", null))
     fun setPhone(c: Context, ids: List<String>) = p(c).edit().putString("phone", encodePhone(ids)).apply()
 

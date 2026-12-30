@@ -61,7 +61,16 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit =
 
     Section("Battery")
     val cells = car.cells.filterNotNull()
-    Panel(if (cells.size < 10) "Cells" else "All ${cells.size} cells") {
+    val gap = car.cellMaxV?.let { a -> car.cellMinV?.let { ((a - it) * 1000).roundToInt() } }
+    if (!Cars.now.sendsAll) Panel("Cells") {
+        Row {
+            Stat("Lowest" + (car.cellMinNo?.let { ", #$it" } ?: ""), car.cellMinV?.let { "%.3f".format(it) } ?: "–", "V", Modifier.weight(1f))
+            Stat("Highest" + (car.cellMaxNo?.let { ", #$it" } ?: ""), car.cellMaxV?.let { "%.3f".format(it) } ?: "–", "V", Modifier.weight(1f))
+            Stat("Apart", gap?.toString() ?: "–", "mV", Modifier.weight(1f), color = if ((gap ?: 0) > 40) Amber else Ink)
+        }
+        Note("The ${Cars.now.short} sends only its lowest and highest cell. The gap means most near 100%, where this kind of battery shows its differences.")
+    }
+    else Panel(if (cells.size < 10) "Cells" else "All ${cells.size} cells") {
         if (cells.size < 10) Note("They appear about 30 seconds after connecting.")
         else {
             CellMap(car.cells, ripple = true)
@@ -91,7 +100,7 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit =
 
     // Lifetime. CED/CEC count everything the battery ever gave out / took in (plug and regen alike), so
     // CED − CEC is just the charge level change. They count from when the pack was new, which may not match the odometer.
-    Panel("Lifetime") {
+    if (car.cedKwh != null || Cars.now.sendsAll) Panel("Lifetime") {
         val out = car.cedKwh
         Row {
             Stat("Battery cycles", out?.let { "%,d".format((it / CAPACITY_KWH).roundToInt()) } ?: "–", "full", Modifier.weight(1f))
@@ -110,14 +119,14 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit =
 @Composable
 private fun HealthCards(s: LiveState, car: CarData, go: (Page) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    HomeCard("Tyres", if (car.tyres?.any { it.first < LOW_PSI } == true) Amber else Green, Modifier.weight(1f), { go(Page.TYRES) }) {
+    if (Cars.now.sendsAll) HomeCard("Tyres", if (car.tyres?.any { it.first < LOW_PSI } == true) Amber else Green, Modifier.weight(1f), { go(Page.TYRES) }) {
         val t = car.tyres
         Row(Modifier.fillMaxWidth().height(120.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun side(a: Int, b: Int, end: Boolean) = Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
                 listOf(a, b).forEach { i -> Text(Units.pf(t?.get(i)?.first), color = if ((t?.get(i)?.first ?: 99.0) < LOW_PSI) Amber else Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
             }
             side(0, 2, false)
-            val top = remember { ctx.assets.open("stage/top.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+            val top = remember { ctx.assets.open("${Cars.now.stage}/top.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
             androidx.compose.foundation.Image(top, null, Modifier.height(112.dp))
             side(1, 3, true)
         }
@@ -137,7 +146,7 @@ private fun HealthCards(s: LiveState, car: CarData, go: (Page) -> Unit) = Row(ho
 
 private fun checks(c: CarData): List<Check> {
     val cells = c.cells.filterNotNull()
-    val spread = if (cells.size > 10) (cells.max() - cells.min()) * 1000 else null
+    val spread = if (cells.size > 10) (cells.max() - cells.min()) * 1000 else c.cellMaxV?.let { a -> c.cellMinV?.let { (a - it) * 1000 } }
     val aux = c.auxV
     return listOf(
         Check("Cell balance", spread?.let { "${it.roundToInt()} mV between highest and lowest cell" } ?: "–",
@@ -183,7 +192,7 @@ private fun InsideOutside(car: CarData) {
     val battBad = (hi ?: 20) > 40 || (lo ?: 20) < 10
     val d = car.indoorC?.let { i -> car.outdoorC?.let { i - it } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (Cars.now.sendsAll) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TempTile("Inside", Units.deg(car.indoorC),
                 d?.let { if (it <= -2) "${Units.dt(-it).roundToInt()}° cooler than out" else if (it >= 2) "${Units.dt(it).roundToInt()}° warmer than out" else "Same as outside" }, Ink, car.indoorC, Modifier.weight(1f))
             TempTile("Outside", Units.deg(car.outdoorC), null, Ink, car.outdoorC, Modifier.weight(1f))

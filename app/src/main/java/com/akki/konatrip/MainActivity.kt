@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            KonaTheme { App() }
+            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME) } }
         }
     }
 }
@@ -123,7 +123,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
     LaunchedEffect(live) { val now = System.currentTimeMillis(); if (live.car.powerKw != null) past += now to live; past.removeAll { it.first < now - PAST } }
     val stage = remember { Stage(still).also { it.page = start } }
     val kept = rememberSaveableStateHolder()
-    fun go(to: Page) { back = if (to == Page.CARE && page == Page.SETUP) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
+    fun go(to: Page) { back = if (page == Page.SETUP && (to == Page.CARE || to == Page.CARS)) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
     BackHandler(page != Page.HOME) { go(back) }
     BackHandler(open != null) { open = null }
     // Ask again on launch if location was turned off (or "all the time" is missing once a car is chosen)
@@ -166,6 +166,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                             Page.TYRES -> TyresScreen(car, savedAt)
                             Page.CARE -> CareScreen(car)
                             Page.SETUP -> SetupScreen(::go)
+                            Page.CARS -> CarsScreen { go(Page.HOME) }
                             Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(tab) }) }
                         }
                     }
@@ -174,7 +175,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             if (open == null && !stage.covered && shown != Page.DESIGNER) {
                 val top = shown in TABS || shown == Page.DRIVE
                 TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
-                if (shown == Page.SETUP) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
+                if (shown == Page.SETUP || shown == Page.CARS) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
                 else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
         }
@@ -256,25 +257,41 @@ fun rememberLocationAsk(): () -> Unit {
 @Composable
 fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Blue, .2f)).clickable(role = Role.Button) { go(Page.CARS) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        CarStill(Modifier.size(56.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("${Cars.now.make} ${Cars.now.title}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("${f(Cars.now.kwh)} kWh battery. Tap to change car") }
+        Ico(Icons24.GO, Soft, 20.dp)
+    }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Ico(Icons24.TOOL, Amber, 28.dp)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Maintenance", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
         Ico(Icons24.GO, Soft, 20.dp)
     }
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it // refused for good: Android shows no question any more, only its own settings page can allow it
+        if (!it && !(ctx as android.app.Activity).shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT))
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
+    }
+    var back by remember { mutableStateOf(0) } // coming back from Bluetooth settings, perhaps with a newly paired adapter
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        back++; granted = ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { }
+    }
     var dongle by remember { mutableStateOf(Prefs.dongle(ctx)) }
     Panel("OBD adapter") {
-        Note("Pair the Vgate in Bluetooth settings first. It shows up as Android-Vlink, PIN 1234 or 0000. Then pick it below.")
+        Note("Pair the Vgate in Bluetooth settings first. It shows up as V-LINK or Android-Vlink, PIN 1234 or 0000. Then pick it below and tap the plug on Home. Only one app can use it at a time, so close Car Scanner and others first.")
         OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings") }
         if (!granted) Button(onClick = { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Allow Bluetooth access") }
         else {
-            val all = remember { ctx.getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList().orEmpty() }
+            val bt = ctx.getSystemService(BluetoothManager::class.java).adapter
+            val all = remember(back) { bt?.bondedDevices?.toList().orEmpty() }
             // OBD adapters first; phones, cars and speakers hidden until asked for
             fun obd(n: String?) = n != null && Regex("(?i)obd|vlink|v-link|elm|vgate|icar|obdii").containsMatchIn(n)
             var showAll by remember { mutableStateOf(false) }
             val devices = if (showAll) all.sortedByDescending { obd(it.name) } else all.filter { obd(it.name) || it.address == dongle }
-            if (all.isEmpty()) Note("No paired devices yet.")
+            if (remember(back) { bt?.isEnabled } != true) Note("Bluetooth is off on this phone.")
+            else if (all.isEmpty()) Note("No paired devices yet.")
             else if (devices.isEmpty()) Note("No OBD adapter found among your paired devices.")
             devices.forEach { d ->
                 Row(Modifier.fillMaxWidth().clickable { Prefs.setDongle(ctx, d.address); dongle = d.address }, verticalAlignment = Alignment.CenterVertically) {
@@ -298,7 +315,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
             if (car != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION)) askLocation()
         }
         if (car == null) {
-            Note("Pick your car's Bluetooth (the one your phone uses for calls in the Kona). Trips then start by themselves when the phone connects to it, and stop when you leave.")
+            Note("Pick your car's Bluetooth (the one your phone uses for calls in the ${Cars.now.short}). Trips then start by themselves when the phone connects to it, and stop when you leave.")
             OutlinedButton(onClick = { AutoStart.pick(act) { sheet.launch(IntentSenderRequest.Builder(it).build()) } }) { Text("Choose your car") }
         } else {
             Note("Starts by itself when your phone connects to $car, and stops when it disconnects.")
@@ -309,11 +326,11 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
             TextButton(onClick = { AutoStart.forget(ctx); car = null }) { Text("Turn off", color = Dim) }
         }
     }
-    Panel("Dashboards") {
-        Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
-        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
+    Panel("Dashboard") {
+        Note("Choose the widgets on Home, their size and their order." + if (remember { Cars.now.drawn(ctx) }) "" else " And the readings on each Android Auto page.")
+        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboard") }
     }
-    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) { ScreensPanel(); LooksPanel() }
+    if (remember { Cars.now.drawn(ctx) }) { ScreensPanel(); LooksPanel() }
     UnitsPanel()
     Panel("Electricity price") {
         var v by remember { mutableStateOf(f(Prefs.tariff(ctx))) }
@@ -335,7 +352,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         msg?.let { Note(it) }
     }
     Panel("Debug data") {
-        Note("The raw replies from the car, refreshed every 30 seconds while connected. Share this with Claude to fix any reading that looks wrong.")
+        Note("The raw replies from the car, refreshed every 30 seconds while connected, and how connecting went if it failed. Share this with Claude to fix any reading that looks wrong.")
         OutlinedButton(onClick = {
             val file = File(ctx.filesDir, "raw_latest.txt")
             if (file.exists()) {
@@ -344,7 +361,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                     "Share debug data",
                 ))
-            }
+            } else android.widget.Toast.makeText(ctx, "Nothing yet. Tap the plug on Home first", android.widget.Toast.LENGTH_LONG).show()
         }) { Text("Share debug data") }
     }
     Panel("Export for analysis") {
@@ -353,10 +370,11 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
+    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the ${f(Cars.now.kwh)} kWh ${Cars.now.title} · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
-    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app. Typeface: Figtree, SIL Open Font License.")
-    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("3D model on Sketchfab", color = Dim) }
+    Note("3D models on Sketchfab, licensed CC BY 4.0 and rendered for this app: \"2019 Hyundai Kona EV\" by tonielpro520, and \"Tata Tiago\" by BHP3D (model and textures by RAY GAMER X), recoloured. Typeface: Figtree, SIL Open Font License.")
+    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("Kona model on Sketchfab", color = Dim) }
+    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/tata-tiago-7ae10b287a184453b19a83ed5b37c007"))) }) { Text("Tiago model on Sketchfab", color = Dim) }
     Spacer(Modifier.height(8.dp))
 }
 
@@ -393,10 +411,10 @@ fun UnitsPanel() = Panel("Units") {
 internal fun ScreensPanel() = Panel("Car screens") {
     val ctx = LocalContext.current; var on by remember { mutableStateOf(Prefs.screens(ctx)) }; var plain by remember { mutableStateOf(Prefs.plainCharge(ctx)) }
     fun set(v: List<Int>) { on = v; Prefs.setScreens(ctx, v) }
-    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("kona/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
+    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("${Cars.now.art}/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
         m.aspectRatio(528f / 253).clip(RoundedCornerShape(10.dp)).border(if (picked) 3.dp else 0.dp, if (picked) Green else Color.Transparent, RoundedCornerShape(10.dp)))
     Note("Switch on the screens you want in the car and put them in order. You swipe through them there. Changes show straight away.")
-    (on + (Prefs.SCREENS.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
+    (on + (Prefs.choices.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pic("screen$id", Modifier.width(92.dp).alpha(if (i < 0) .45f else 1f), false)
             Text(name, Modifier.weight(1f), color = if (i < 0) Dim else Ink, fontSize = 15.sp)
@@ -417,7 +435,7 @@ private fun LooksPanel() = Panel("Car screen theme") {
     val ctx = LocalContext.current; var on by remember { mutableIntStateOf(Prefs.look(ctx)) }
     Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme. Each one is light by day and dark at night, with Android Auto.")
     Prefs.LOOKS.withIndex().chunked(2).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("kona/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("${Cars.now.art}/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
             Column(Modifier.weight(1f).selectable(on == i, role = Role.RadioButton) { on = i; Prefs.setLook(ctx, i) }) {
                 Image(pic, null, Modifier.fillMaxWidth().aspectRatio(528f / 253).clip(RoundedCornerShape(12.dp)).border(if (on == i) 3.dp else 0.dp, if (on == i) Green else Color.Transparent, RoundedCornerShape(12.dp)))
                 Text(name, Modifier.padding(top = 6.dp, bottom = 8.dp), color = if (on == i) Green else Ink, fontWeight = if (on == i) FontWeight.SemiBold else FontWeight.Normal)

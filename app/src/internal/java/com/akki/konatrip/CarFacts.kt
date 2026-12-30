@@ -23,7 +23,7 @@ class CarFacts(
     val bars: List<Double?> = emptyList(), val moves: List<Pair<String, Double?>> = emptyList(),
     val tyres: List<Tyre>? = null, val settling: Boolean = false,
     val softKm: Double? = null,
-    val cells: List<Double> = emptyList(), val fastKw: Double? = null, val log: Log = Log(),
+    val cells: List<Double> = emptyList(), val gapMv: Double? = cells.takeIf { it.isNotEmpty() }?.let { (it.max() - it.min()) * 1000 }, val fastKw: Double? = null, val log: Log = Log(),
     val homeCost: Double? = null, // ₹ a km
     val soh: Double? = null, val climateKm: Double? = null, // health as the car says; range an hour of climate and electronics takes
     val charge: Charge? = null,
@@ -68,7 +68,7 @@ class CarFacts(
     companion object {
         const val BARS = 32
         const val LEAK = .3 // psi a week; less than this is within what the sensors wander (0.2 psi steps)
-        const val DC_KW = 44.0 // the most this battery takes from a fast charger (ev-database.org)
+        val DC_KW get() = Cars.now.dcKw // the most this battery takes from a fast charger
         /** How much road the consumption graph covers: 10 km, or 6 miles. */
         val window get() = if (Units.mi) 6 * Units.MI else 10.0
 
@@ -97,7 +97,7 @@ class CarFacts(
                     "Climate, each hour" to aux?.let { -km(it) },
                 ),
                 tyres, settling, log.bestPsi?.takeIf { !settling && tyres != null && tyres.none { it.waiting } }?.let { best -> reason(RangeReason("", pressureKwh(Insights.ROLL, tyres!!.map { it.psi }.average(), best))) }?.takeIf { !it.isNaN() },
-                car.cells.filterNotNull(), car.maxRegenKw?.takeIf { it > 0 }?.coerceAtMost(DC_KW), log, rate(s.tariff * 1.1), car.soh, aux?.let(::km),
+                car.cells.filterNotNull(), car.cellMaxV?.let { a -> car.cellMinV?.let { (a - it) * 1000 } }, car.maxRegenKw?.takeIf { it > 0 }?.coerceAtMost(DC_KW), log, rate(s.tariff * 1.1), car.soh, aux?.let(::km),
                 s.live.charge?.let { c ->
                     val kw = -(s.live.car.powerKw ?: 0.0); val at = soc ?: c.socTo; val curve = log.curves[c.dc]
                     val stop = if (c.dc && curve != null) stopAt(curve) else 80

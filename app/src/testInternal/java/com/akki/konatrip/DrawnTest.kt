@@ -44,10 +44,11 @@ class DrawnTest {
     @Test fun film() { val out = System.getenv("KONA_FILM") ?: return; val b = Bitmap.createBitmap(1054, 630, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         val ff = ProcessBuilder("ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1054x630", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "15", "-pix_fmt", "yuv420p", out).redirectErrorStream(true).redirectOutput(File("$out.log")).start()
         val buf = java.nio.ByteBuffer.allocate(b.byteCount)
-        fun run(secs: Float, dark: Boolean, page: Int, d: (Int) -> CarFacts, taps: List<Float> = emptyList(), v0: Double = 0.0, kw: (Float) -> Double) { val art = CarArt(ctx.assets, wait = true); var v = v0; var n = 0; var km = 18.4
+        fun run(secs: Float, dark: Boolean, page: Int, d: (Int) -> CarFacts, taps: List<Float> = emptyList(), v0: Double = 0.0, look: String = Prefs.LOOKS[0], kw: (Float) -> Double) { val art = CarArt(ctx.assets, wait = true); var v = v0; var n = 0; var km = 18.4
             for (i in 0 until (secs * 30).toInt()) { val t = i / 30f; val p = kw(t); v = (v + (p - .0011 * v * v - 1.2 * (if (v > 1) 1 else 0)) / 30 / maxOf(4.0, v / 3.6 * 1.75) * 3.6 * .95).coerceIn(0.0, 130.0); km += v / 108000; if (n < taps.size && t > taps[n]) { art.tap(); n++ }
-                art.draw(c, Rect(0, 0, 1054, 505), t + 1, page, page, 9f, 1, 6, d((v * 62.5).toInt()), dark, now = d(0).let { if (page == CarArt.CHARGE) it.kw to 0.0 else p to v }); b.copyPixelsToBuffer(buf.apply { rewind() }); ff.outputStream.write(buf.array()) } }
+                art.draw(c, Rect(0, 0, 1054, 505), t + 1, page, page, 9f, 1, 6, d((v * 62.5).toInt()), dark, now = d(0).let { if (page == CarArt.CHARGE) it.kw to 0.0 else p to v }, look = look); b.copyPixelsToBuffer(buf.apply { rewind() }); ff.outputStream.write(buf.array()) } }
         fun pedal(t: Float) = when { t < 7 -> 0.4; t < 12 -> 72 * sin((t - 7) / 5 * 3.1416) + 6; t < 14 -> 11.0; t < 17 -> -48 * sin((t - 14) / 3 * 3.1416); else -> 26 + 34 * sin((t - 17) * 1.1) }
+        System.getenv("KONA_LOOKS")?.let { names -> for (l in names.split(",")) for (dark in listOf(false, true)) run(if (dark) 7f else 13f, dark, CarArt.COCKPIT, { drive }, v0 = if (dark) 70.0 else 0.0, look = l) { t -> if (dark) 20 + 38 * sin(t * 1.2) else pedal(t + 4.5f) }; ff.outputStream.close(); assertEquals(0, ff.waitFor()); return }
         run(24f, true, CarArt.DRIVE, ::scene, listOf(18f)) { pedal(it) }
         run(16f, false, CarArt.DRIVE, ::scene, listOf(5f, 7.6f, 11f), 60.0) { 20 + 38 * sin(it * 1.2) }
         val ac = charging(false); val dc = charging(true); run(6f, false, CarArt.CHARGE, { ac }) { 0.0 }; run(6f, true, CarArt.CHARGE, { dc }) { 0.0 }
@@ -66,7 +67,7 @@ class DrawnTest {
     private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0, plain: Boolean = false) {
         val b = Bitmap.createBitmap(w, h + bar, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
         var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look, plain = plain); t += .1f }
-        File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/outputs/drawn/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
     }
@@ -79,6 +80,16 @@ class DrawnTest {
         Prefs.SCREENS.keys.forEach { shot("screen$it", it, if (it == 0) scene() else drive, 1055, 505) }; shot("charge0", CarArt.CHARGE, charging(false), 1055, 505); shot("charge1", CarArt.CHARGE, charging(false), 1055, 505, plain = true)
         shot("classic", CarArt.CLASSIC, brake, 1055, 505, dark = true, bar = 126); shot("classic-split", CarArt.CLASSIC, drive, 520, 620); shot("classic-charge", CarArt.CHARGE, charging(true), 1055, 505, dark = true, bar = 126, plain = true); shot("classic-none", CarArt.CLASSIC, CarFacts())
     }
+    /** The Tiago, with what it sends: every page, and the pictures Settings shows. */
+    @Test fun tiago() { Cars.choose(ctx, CarModel.TIAGO24); try {
+        val c = CarData(socBms = 74.0, socDisplay = 74.0, soh = 97.0, voltage = 329.0, current = 60.0, battMinC = 29, battMaxC = 31, cellMinV = 3.281, cellMaxV = 3.292); val l = CarFacts.Log(12.0, true, 22.0, emptyList(), null, 23.2, .4, 21.0)
+        val d = CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 52.0), trips, null), .6, CarFacts.bars(log, 10.0), false, l); assertEquals(11.0, d.gapMv!!, 1e-6)
+        assertEquals((0..4).toList(), Prefs.screens(ctx)); for (p in Prefs.choices.keys) { shot("tiago/screen$p", p, d, 1055, 505); shot("tiago/night$p", p, d, 1055, 505, dark = true, bar = 126) }
+        val on = c.copy(current = -20.8).let { x -> CarFacts.of(Snap(x, LiveState(running = true, car = x, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 5.3, 6.8, true)), trips, null), .6, emptyList(), false, l) }
+        shot("tiago/charge0", CarArt.CHARGE, on, 1055, 505); shot("tiago/charge1", CarArt.CHARGE, on, 1055, 505, plain = true); Prefs.LOOKS.forEachIndexed { i, n -> shot("tiago/look$i", CarArt.COCKPIT, d, 1055, 505, look = n) }
+        val b = Bitmap.createBitmap(1055, 505, Bitmap.Config.ARGB_8888); val art = CarArt(ctx.assets, wait = true); var t = 0f; while (t < 9f) { if (t in 6f..6.05f) art.tap(); art.draw(Canvas(b), Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, d, true, now = 51.0 to 52.0); t += .1f }
+        File("build/outputs/drawn/tiago/xray.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    } finally { Cars.choose(ctx, CarModel.KONA39); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() } } // no screen here passes the change on; the next screen test would wait for it for ever
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)

@@ -10,3 +10,4 @@ local.properties
 *.keystore
 keystore.properties
 upload-key.properties
+__pycache__/

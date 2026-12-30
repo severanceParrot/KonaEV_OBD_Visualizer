@@ -49,17 +49,14 @@ class DashTest {
         assertEquals(listOf("outside", "cabin", "batt", "soc", "range", "odo"), p.tiles)
     }
 
-    @Test fun halvesFillLeftThenRightUnlessPinned() {
-        val rows = Dash.rows(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "cellmap", "odo", "gone"))
-        assertEquals(listOf(
-            Dash.Line("carpic", "soc"), Dash.Line(right = "range"), Dash.Line(left = "outside"), Dash.Line(full = "cabin"),
-            Dash.Line(full = "cellmap"), Dash.Line(left = "odo")), rows)
-        assertEquals(mapOf("carpic" to "l", "soc" to "r", "range" to "r", "outside" to "l", "cabin" to "w", "cellmap" to "w", "odo" to "l"),
-            Dash.sides(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "cellmap", "odo")))
+    @Test fun halvesPairUpAndLoneOnesFillTheRow() {
+        assertEquals(listOf("carpic" to false, "soc" to false, "range" to false, "outside" to false, "cabin" to true, "cellmap" to true, "odo" to true),
+            Dash.flow(listOf("carpic", "soc", "range:r", "outside:l", "cabin:w", "cellmap", "odo", "gone")))
+        assertEquals(listOf("soh" to true, "odo" to true, "eff" to false, "soc" to false), Dash.flow(listOf("soh", "odo:w", "eff", "soc")))
     }
 
     @Test fun phoneLayoutKeepsPlacesAndUpdatesOldIds() {
-        assertEquals(listOf("soc:r", "last.speed", "range:w"), Dash.decodePhone(Dash.encodePhone(listOf("soc:r", "trip.speed", "range:w", "soc"))))
+        assertEquals(listOf("soc", "last.speed", "range:w"), Dash.decodePhone(Dash.encodePhone(listOf("soc:r", "trip.speed", "range:w", "soc"))))
         assertEquals(listOf("last.kwh"), Dash.decodeCar("c|A|trip.energy")[0].tiles)
     }
 

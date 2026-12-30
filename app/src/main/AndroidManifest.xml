@@ -16,6 +16,7 @@
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 
     <application
+        android:name=".KonaApp"
         android:label="${label}"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme">

@@ -119,14 +119,14 @@ object Logbook {
     val DEFAULTS = mapOf("rotation" to (10_000 to null), "tyres" to (10_000 to null), "battery12v" to (null to 36),
         "service" to (10_000 to 12), "coolant" to (null to null), "other" to (null to null))
 
-    fun file(c: Context) = File(c.filesDir, "logbook.json")
+    fun file(c: Context) = File(Cars.dir(c), "logbook.json")
 
     fun list(c: Context): List<LogEntry> = runCatching {
         val a = JSONArray(file(c).readText()); (0 until a.length()).map { LogEntry.parse(a.getJSONObject(it)) }
     }.getOrDefault(emptyList()).sortedByDescending { it.date }
 
     private fun write(c: Context, l: List<LogEntry>) {
-        val tmp = File(c.filesDir, "logbook.json.tmp"); tmp.writeText(JSONArray(l.map { it.json() }).toString()); tmp.renameTo(file(c))
+        val tmp = File(Cars.dir(c), "logbook.json.tmp"); tmp.writeText(JSONArray(l.map { it.json() }).toString()); tmp.renameTo(file(c))
     }
     fun save(c: Context, e: LogEntry) = write(c, list(c).filter { it.id != e.id } + e)
     fun delete(c: Context, id: Long) = write(c, list(c).filter { it.id != id })
@@ -233,7 +233,7 @@ object CareAlerts {
     }
 
     private fun post(c: Context, key: String, id: Int, title: String, text: String) {
-        val p = c.getSharedPreferences("care", Context.MODE_PRIVATE)
+        val p = Cars.prefs(c, "care")
         if (System.currentTimeMillis() - p.getLong(key, 0) < 14 * 86_400_000L) return
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("care", "Maintenance", NotificationManager.IMPORTANCE_DEFAULT))

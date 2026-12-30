@@ -170,7 +170,7 @@ private val WHEEL = listOf("Front left", "Front right", "Rear left", "Rear right
 private fun Insights.tyreTiles(): List<Tile> {
     val car = snap.car
     val t = car.tyres
-    val tyres = if (t == null || t.size < 4) listOf(Tile(Glyph("tyres"), "––", "Tyres not read yet"))
+    val tyres = if (t == null || t.size < 4) (if (Cars.now.sendsAll) listOf(Tile(Glyph("tyres"), "––", "Tyres not read yet")) else emptyList())
     else t.mapIndexed { i, (psi, c) ->
         val others = t.filterIndexed { j, _ -> j != i }.map { it.first }.filter { !it.isNaN() }.average()
         val low = psi < Insights.LOW_PSI || others - psi >= 3

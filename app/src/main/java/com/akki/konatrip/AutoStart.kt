@@ -14,10 +14,12 @@ import android.content.IntentSender
  * Uses Android's companion-device presence, which is allowed to start the recording service from the background.
  */
 class CarPresenceService : CompanionDeviceService() {
-    override fun onDeviceAppeared(info: AssociationInfo) = appeared()
-    override fun onDeviceDisappeared(info: AssociationInfo) = disappeared()
-    @Deprecated("API < 33") override fun onDeviceAppeared(address: String) = appeared()
-    @Deprecated("API < 33") override fun onDeviceDisappeared(address: String) = disappeared()
+    // Another car of yours coming near isn't the one the app is set to
+    private fun mine(mac: String?) = Cars.prefs(this, "kona").getString("carMac", null).let { it == null || mac == null || it.equals(mac, true) }
+    override fun onDeviceAppeared(info: AssociationInfo) { if (mine(info.deviceMacAddress?.toString())) appeared() }
+    override fun onDeviceDisappeared(info: AssociationInfo) { if (mine(info.deviceMacAddress?.toString())) disappeared() }
+    @Deprecated("API < 33") override fun onDeviceAppeared(address: String) { if (mine(address)) appeared() }
+    @Deprecated("API < 33") override fun onDeviceDisappeared(address: String) { if (mine(address)) disappeared() }
 
     private fun appeared() { if (Prefs.dongle(this) != null) runCatching { TripService.start(this) } }
     // Leaving the car: stop, which closes and saves the trip straight away
@@ -25,7 +27,7 @@ class CarPresenceService : CompanionDeviceService() {
 }
 
 object AutoStart {
-    fun car(c: Context) = c.getSharedPreferences("kona", Context.MODE_PRIVATE).getString("carName", null)
+    fun car(c: Context) = Cars.prefs(c, "kona").getString("carName", null)
 
     /** Shows Android's own "choose a device" sheet listing Bluetooth devices; [launch] starts it. */
     fun pick(a: Activity, launch: (IntentSender) -> Unit) {
@@ -36,7 +38,7 @@ object AutoStart {
             override fun onAssociationCreated(info: AssociationInfo) {
                 val mac = info.deviceMacAddress?.toString()?.uppercase() ?: return
                 cdm.startObservingDevicePresence(mac)
-                a.getSharedPreferences("kona", Context.MODE_PRIVATE).edit()
+                Cars.prefs(a, "kona").edit()
                     .putString("carName", info.displayName?.toString() ?: mac).putString("carMac", mac).apply()
             }
             override fun onFailure(error: CharSequence?) {}
@@ -45,7 +47,8 @@ object AutoStart {
 
     fun forget(c: Context) {
         val cdm = c.getSystemService(CompanionDeviceManager::class.java)
-        cdm.myAssociations.forEach { runCatching { it.deviceMacAddress?.toString()?.uppercase()?.let(cdm::stopObservingDevicePresence) }; cdm.disassociate(it.id) }
-        c.getSharedPreferences("kona", Context.MODE_PRIVATE).edit().remove("carName").remove("carMac").apply()
+        val mac = Cars.prefs(c, "kona").getString("carMac", null) // the other car keeps its own
+        cdm.myAssociations.filter { mac == null || it.deviceMacAddress?.toString()?.uppercase() == mac }.forEach { runCatching { it.deviceMacAddress?.toString()?.uppercase()?.let(cdm::stopObservingDevicePresence) }; cdm.disassociate(it.id) }
+        Cars.prefs(c, "kona").edit().remove("carName").remove("carMac").apply()
     }
 }

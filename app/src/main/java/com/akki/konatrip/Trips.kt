@@ -84,6 +84,7 @@ fun summarize(id: Long, s: List<Sample>): TripSummary {
     var km = 0.0; var integ = 0.0; var regen = 0.0; var climb = 0.0; var descent = 0.0
     var acc = 0; var brk = 0; var inAcc = false; var inBrk = false
     var fastT = 0.0; var movT = 0.0; var livelyT = 0.0; var j = 0; var maxKmh = 0.0; var altRef = Double.NaN
+    val k = Cars.now.motorKw / 100 // the power limits below were set on a 100 kW Kona
     var fix: Sample? = s.firstOrNull()?.takeIf { !it.lat.isNaN() } // last GPS fix: a sample without one must not drop the distance driven across it
     for (i in 1 until s.size) {
         val a = s[i - 1]; val b = s[i]
@@ -96,10 +97,10 @@ fun summarize(id: Long, s: List<Sample>): TripSummary {
         while (s[j + 1].t <= b.t - 3000) j++
         val dt3 = (b.t - s[j].t) / 1000.0
         val g = if (dt3 in 2.0..6.0) (b.kmh - s[j].kmh) / 3.6 / dt3 else Double.NaN // m/s², NaN without GPS speed
-        if ((g > 2.0 || b.kw > 60) && !inAcc) acc++
-        inAcc = g > 1.2 || b.kw > 35
-        if ((g < -2.2 || b.kw < -45) && !inBrk) brk++
-        inBrk = g < -1.2 || b.kw < -25
+        if ((g > 2.0 || b.kw > 60 * k) && !inAcc) acc++
+        inAcc = g > 1.2 || b.kw > 35 * k
+        if ((g < -2.2 || b.kw < -45 * k) && !inBrk) brk++
+        inBrk = g < -1.2 || b.kw < -25 * k
         if (!a.kmh.isNaN() && !b.kmh.isNaN()) {
             if (b.kmh > 5) { movT += dt; if (b.kmh > 110) fastT += dt; if (inAcc || inBrk) livelyT += dt }
             maxKmh = max(maxKmh, b.kmh)
@@ -140,7 +141,7 @@ fun tips(t: TripSummary): List<String> = buildList {
     if (!t.battMin.isNaN() && t.battMin < 10) add("The battery was cold (${t.battMin.roundToInt()} °C), which raises consumption. Warm the cabin while still plugged in so that energy comes from the grid.")
     if (t.km < 8 && t.per100 > 20) add("Short trips cost more per km: heating or cooling the cabin at the start is a big share of the energy.")
     if (t.km > 2 && t.kwh > 0 && t.regenKwh / (t.kwh + t.regenKwh) < 0.08 && t.hardBrake > 0)
-        add("Little energy came back through regen. Try a higher regen level with the left paddle, or i-Pedal.")
+        add("Little energy came back through regen. Try a higher regen level.")
 }
 
 /** kWh/100km over the most recent ~100 km of driving (newest trips first). */
@@ -156,13 +157,14 @@ fun recentPer100(trips: List<TripSummary>): Double {
         w += t.km * k; e += t.kwh * k; km += t.km
         if (km >= 500) break
     }
-    return if (km >= 5) e / w * 100 else 14.0 // GUESS: typical 39 kWh Kona figure until 5 km are logged
+    return if (km >= 5) e / w * 100 else Cars.now.usual // GUESS: a typical figure for the car until 5 km are logged
 }
 
 object TripStore {
-    fun dir(c: Context) = File(c.filesDir, "trips").apply { mkdirs() }
+    fun dir(c: Context) = File(Cars.dir(c), "trips").apply { mkdirs() }
 
     private var cache: Pair<Long, List<TripSummary>>? = null
+    fun forget() { cache = null }
     /** [list], re-read at most every 30 s, for the car screen's 30 fps loop. */
     fun listCached(c: Context): List<TripSummary> = cache?.takeIf { System.currentTimeMillis() - it.first < 30_000 }?.second
         ?: list(c).also { cache = System.currentTimeMillis() to it }
@@ -174,7 +176,7 @@ object TripStore {
 
     /** Recomputes saved summaries once after the calculation changed (0.15: distance across GPS gaps). */
     fun upgrade(c: Context) {
-        val p = c.getSharedPreferences("app", Context.MODE_PRIVATE)
+        val p = Cars.prefs(c, "app")
         if (p.getInt("sumVer", 0) >= 5) return
         dir(c).listFiles { f -> f.name.endsWith(".sum") }.orEmpty().forEach { f ->
             runCatching { val id = f.name.removeSuffix(".sum").toLong()
@@ -248,7 +250,7 @@ object TripStore {
 
     fun dumpRaw(c: Context, raws: Map<String, String>) {
         File(c.filesDir, "raw_latest.txt").writeText(
-            "Kona Trips debug ${java.util.Date()}\n" + raws.entries.joinToString("\n") { "${it.key} -> ${it.value.replace("\r", " | ")}" }
+            "Kona Trips debug ${java.util.Date()} ${Cars.now}\n" + raws.entries.joinToString("\n") { "${it.key} -> ${it.value.replace("\r", " | ")}" }
         )
     }
 }
@@ -278,8 +280,8 @@ fun trimIdleTail(s: List<Sample>): List<Sample> {
     return s.filterIndexed { i, x -> i <= last || x.t <= until }
 }
 
-/** Usable battery capacity of the 39.2 kWh Kona Electric. */
-const val CAPACITY_KWH = 39.2
+/** Battery capacity of the car being used, when new. */
+val CAPACITY_KWH get() = Cars.now.kwh
 
 /**
  * Climate + electronics, measured as what the car draws while standing still (GPS under 3 km/h): (kWh, hours).
@@ -307,8 +309,8 @@ fun kwhLeft(soc: Double, soh: Double?) = soc / 100 * CAPACITY_KWH * (soh ?: 100.
 
 object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("kona", Context.MODE_PRIVATE)
-    fun dongle(c: Context) = p(c).getString("dongle", null)
-    fun setDongle(c: Context, a: String) = p(c).edit().putString("dongle", a).apply()
+    fun dongle(c: Context) = Cars.prefs(c, "kona").getString("dongle", null)
+    fun setDongle(c: Context, a: String) = Cars.prefs(c, "kona").edit().putString("dongle", a).apply()
     /** ₹ per kWh from the wall. GUESS 8 until Akki gives the real tariff. */
     fun tariff(c: Context) = p(c).getFloat("tariff", 8f).toDouble()
     fun setTariff(c: Context, v: Double) = p(c).edit().putFloat("tariff", v.toFloat()).apply()
@@ -319,12 +321,14 @@ object Prefs {
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
     /** The looks of the drawn car screen's Power and speed page (internal build only), and which one is on; the first is what you get until you pick. Pictures: assets kona/look0.webp… */
-    val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono")
+    val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono", "Roadster", "Five dials", "Hexagon", "Twin arcs")
     fun look(c: Context) = p(c).getInt("theme", 0)
     fun setLook(c: Context, v: Int) = p(c).edit().putInt("theme", v).apply()
     /** The drawn car screen's pages by number (6 is Charging, which comes up by itself), and the ones shown, in order; never none. Pictures: assets kona/screen0.webp… */
     val SCREENS = mapOf(0 to "Drive, living scene", 7 to "Drive, classic", 1 to "Power and speed", 2 to "This trip", 3 to "Since last charge", 4 to "Battery health", 5 to "Tyres")
-    fun screens(c: Context) = p(c).getString("screens", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it in SCREENS }.distinct().ifEmpty { (0..5).toList() }
+    /** The ones the car being used has readings for. */
+    val choices get() = if (Cars.now.sendsAll) SCREENS else SCREENS - 5
+    fun screens(c: Context) = p(c).getString("screens", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it in choices }.distinct().ifEmpty { (0..5).filter { it in choices } }
     fun setScreens(c: Context, v: List<Int>) = p(c).edit().putString("screens", v.joinToString(",")).apply()
     fun plainCharge(c: Context) = p(c).getBoolean("plainCharge", false)
     fun setPlainCharge(c: Context, v: Boolean) = p(c).edit().putBoolean("plainCharge", v).apply()

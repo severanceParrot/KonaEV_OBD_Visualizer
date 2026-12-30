@@ -108,7 +108,7 @@ class CarScreen(c: CarContext) : Screen(c) {
     override fun onGetTemplate(): Template {
         val c = content()
         shown = c.toString()
-        val pages = c.pages ?: return MessageTemplate.Builder("No readings from your Kona yet. When you're parked, open Kona Trips on " +
+        val pages = c.pages ?: return MessageTemplate.Builder("No readings from your ${Cars.now.short} yet. When you're parked, open Kona Trips on " +
             "your phone and choose your OBD adapter in Settings. Only look at your phone when it's safe.")
             .setTitle("Kona Trips").setHeaderAction(Action.APP_ICON).build()
         val page = pages[tab]
@@ -144,7 +144,7 @@ class DetailScreen(c: CarContext, private val title: String, private val rows: L
 
 /** Short names for the car's tabs, which cut off long ones; the phone keeps the full names. */
 val CarPage.carName get() = when (builtin) {
-    "p.car" -> "Car"; "p.trip" -> "Trip"; "p.range" -> "Since charge"; "p.tyres" -> "Tyres"; "p.charging" -> "Charge"; else -> name
+    "p.car" -> "Car"; "p.trip" -> "Trip"; "p.range" -> "Since charge"; "p.tyres" -> if (Cars.now.sendsAll) "Tyres" else "Battery"; "p.charging" -> "Charge"; else -> name
 }
 
 /** One line on the car screen: "72 %" over "Battery level". */
@@ -253,7 +253,7 @@ class Insights(val snap: Snap, private val aux: Double?) {
         )
     }
 
-    private fun tyres(): List<CarRow> = listOfNotNull(tyreRow(car.tyres),
+    private fun tyres(): List<CarRow> = listOfNotNull(if (Cars.now.sendsAll) tyreRow(car.tyres) else null,
         CarRow(battRange(car.battMinC, car.battMaxC), "Battery · " + when {
             car.battMaxC == null -> "not read yet"
             car.battMaxC >= 40 -> "warm, fast charging will slow"
@@ -267,7 +267,7 @@ class Insights(val snap: Snap, private val aux: Double?) {
     )
 
     companion object {
-        const val ROLL = 6.5 // GUESS: kWh/100km at steady speed before aero and AC; fit against real highway logs later
+        val ROLL get() = 6.5 * Cars.now.kg / 1_800 // the Kona's, by weight. GUESS: kWh/100km at steady speed before aero and AC; fit against real highway logs later
         const val AERO = 0.000972 // kWh/100km per (km/h)²: ½·1.2·0.68 m² CdA, 90% drivetrain
         const val AUX_GUESS = 0.67 // kW for AC + electronics until measured
         fun steadyPer100(kmh: Double, auxKw: Double) = ROLL + AERO * kmh * kmh + auxKw * 100 / kmh

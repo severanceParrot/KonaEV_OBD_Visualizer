@@ -1,5 +1,10 @@
 package com.akki.konatrip
 
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.ColumnScope
@@ -84,7 +89,7 @@ import kotlinx.coroutines.withContext
 
 /** Last known car state, so the app still shows the car when it's parked and the dongle is asleep. */
 object CarStore {
-    private fun p(c: Context) = c.getSharedPreferences("car", Context.MODE_PRIVATE)
+    private fun p(c: Context) = Cars.prefs(c, "car")
 
     fun save(c: Context, d: CarData) = p(c).edit().apply {
         putLong("t", System.currentTimeMillis())
@@ -92,7 +97,7 @@ object CarStore {
         put("socD", d.socDisplay); put("socB", d.socBms); put("soh", d.soh); put("v", d.voltage); put("aux", d.auxV)
         put("bmin", d.battMinC); put("bmax", d.battMaxC); put("inlet", d.inletC); put("cec", d.cecKwh); put("ced", d.cedKwh)
         put("op", d.opHours); put("odo", d.odoKm); put("in", d.indoorC); put("out", d.outdoorC)
-        put("maxP", d.maxPowerKw); put("maxR", d.maxRegenKw); put("cmax", d.cellMaxV); put("cmin", d.cellMinV)
+        put("maxP", d.maxPowerKw); put("maxR", d.maxRegenKw); put("cmax", d.cellMaxV); put("cmin", d.cellMinV); put("cmaxN", d.cellMaxNo); put("cminN", d.cellMinNo)
         if (d.cells.any { it != null }) putString("cells", d.cells.joinToString(",") { it?.toString() ?: "" })
         if (d.moduleTemps.isNotEmpty()) putString("mods", d.moduleTemps.joinToString(","))
         d.tyres?.let { t -> putString("tyres", t.joinToString(",") { "${it.first}:${it.second}" }) }
@@ -111,7 +116,7 @@ object CarStore {
         return CarData(
             socBms = d("socB"), socDisplay = d("socD"), soh = d("soh"), voltage = d("v"), auxV = d("aux"),
             battMinC = i("bmin"), battMaxC = i("bmax"), inletC = i("inlet"), cecKwh = d("cec"), cedKwh = d("ced"),
-            opHours = d("op"), odoKm = i("odo"), indoorC = d("in"), outdoorC = d("out"), maxPowerKw = d("maxP"), maxRegenKw = d("maxR"), cellMaxV = d("cmax"), cellMinV = d("cmin"),
+            opHours = d("op"), odoKm = i("odo"), indoorC = d("in"), outdoorC = d("out"), maxPowerKw = d("maxP"), maxRegenKw = d("maxR"), cellMaxV = d("cmax"), cellMinV = d("cmin"), cellMaxNo = i("cmaxN"), cellMinNo = i("cminN"),
             cells = p.getString("cells", null)?.split(",")?.map { it.toDoubleOrNull() }?.takeIf { it.size == 96 } ?: List(96) { null },
             moduleTemps = p.getString("mods", "")!!.split(",").mapNotNull { it.toIntOrNull() },
             tyres = p.getString("tyres", null)?.split(",")?.mapNotNull { e ->
@@ -144,7 +149,8 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
     val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx))
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (it[Manifest.permission.ACCESS_FINE_LOCATION] == true && it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx)
+        // Without precise location the trip only misses its route; without Bluetooth nothing works, and Settings says so
+        if (it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx) else go(Page.SETUP)
     }
     val connect = {
         when {
@@ -159,7 +165,10 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(8)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text("Kona", fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                Row(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Change car", role = Role.Button) { go(Page.CARS) }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(Cars.now.short, fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                    Spacer(Modifier.width(8.dp)); Ico(Icons24.DOWN, Dim, 20.dp); Spacer(Modifier.width(8.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BatteryIcon(snap.soc, s.charge != null)
                     Text(snap.soc?.let { "${it.roundToInt()}%" } ?: "Not read yet", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(start = 8.dp))
@@ -167,8 +176,8 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
                 val (state, colour) = when {
                     s.charge != null -> ("Charging" + minutesTo(s)?.let { ", ${durFmt(it.first.toDouble())} to ${it.second}%" }.orEmpty()) to if (s.charge.dc) Blue else Green
                     s.recording -> ("Driving" + s.trip?.let { ", ${Units.df(it.km)} so far" }.orEmpty()) to Blue
-                    s.running && s.car.socBms != null -> "Connected" to Green
-                    s.running -> "Looking for the car" to Soft
+                    s.running && s.car.socBms != null && s.status in listOf("", "Car parked") -> "Connected" to Green
+                    s.running -> s.status.ifEmpty { "Looking for the car" } to Soft
                     savedAt == 0L -> "Not connected yet" to Dim
                     else -> "Parked, seen ${agoFmt(savedAt)}" to Dim
                 }
@@ -188,7 +197,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
         if (savedAt == 0L && !s.running) return@Column
         val pins = remember { Dash.phone(ctx) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) { Box(Modifier.weight(1f)) { Section("Your car") }; TextButton({ go(Page.DESIGNER) }) { Text("Change", color = Soft) } }
-        MyReadings(pins, snap, trips)
+        MyReadings(pins, snap)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).clickable(role = Role.Button) { every = !every }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (every) "Hide the other readings" else "Every reading the car sends", color = Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Ico(if (every) Icons24.UP else Icons24.DOWN, Soft, 18.dp)
         }
@@ -377,37 +386,30 @@ fun EfficiencyCard(trips: List<TripSummary>) {
     }
 }
 
-/** The readings you picked in the designer, two to a row unless placed full width. */
+/** The readings you picked in the designer, evenly spaced, two to a row unless full width. */
 @Composable
-fun MyReadings(ids: List<String>, snap: Snap, trips: List<TripSummary>, modifier: Modifier = Modifier) =
-    Column(modifier) { remember(ids) { Dash.rows(ids) }.forEach { DashRow(it, snap, trips) } }
-
-/** One row of your readings: a big section, a full width reading, or two halves. [still] skips the opening ripple (thumbnails). */
-@Composable
-fun DashRow(row: Dash.Line, snap: Snap, trips: List<TripSummary>, still: Boolean = false) {
-    val car = snap.car
-    val full = row.full?.let { Widgets.get(it) }
-    when (full?.id) {
-        null -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(row.left, row.right).forEach { id -> Widgets.get(id ?: "")?.let { WidgetCell(it, snap, false, still, Modifier.weight(1f)) } ?: Spacer(Modifier.weight(1f)) }
-        }
-        "cellmap" -> Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Green)).padding(16.dp)) {
-            Text("Cell map", color = Soft, fontSize = 13.sp)
-            if (car.cells.count { it != null } >= 10) { Spacer(Modifier.height(8.dp)); CellMap(car.cells, ripple = !still) }
-            else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        }
-        else -> WidgetCell(full, snap, true, still, Modifier.padding(vertical = 8.dp).fillMaxWidth())
-    }
+fun MyReadings(ids: List<String>, snap: Snap, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(GAP)) {
+    val flow = remember(ids) { Dash.flow(ids) }; var i = 0
+    while (i < flow.size) { val n = if (flow[i].second) 1 else 2
+        Row(horizontalArrangement = Arrangement.spacedBy(GAP)) { flow.subList(i, i + n).forEach { (id, wide) -> WidgetCell(Widgets.get(id)!!, snap, wide, modifier = Modifier.weight(1f)) } }; i += n }
 }
+
+/** Between widgets, across and down. */
+val GAP = 12.dp
 
 /** One reading on its own: a tile, or the car's picture. [wide] = full width, bigger type. */
 @Composable
 fun WidgetCell(w: Widget, snap: Snap, wide: Boolean, still: Boolean = false, modifier: Modifier = Modifier) {
+    if (w.id == "cellmap") return Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Green)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(w.label, color = Dim, fontSize = 13.sp)
+        if (snap.car.cells.count { it != null } >= 10) { Spacer(Modifier.height(12.dp)); CellMap(snap.car.cells, ripple = !still) }
+        else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+    }
     if (w.id != "carpic") return DashTile(w, w.read(snap), modifier, wide)
     val r = w.read(snap)
-    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(16.dp)).background(CardC).padding(top = 8.dp, bottom = 8.dp)) {
-        Text(if (snap.ready) "READY" else r.value, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        CarStill(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp))
+    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(if (snap.ready) "Ready" else r.value, color = Dim, fontSize = 13.sp, maxLines = 1)
+        CarStill(Modifier.fillMaxWidth().weight(1f).graphicsLayer { scaleX = 1.8f; scaleY = 1.8f }) // the picture has room round the car
     }
 }
 
@@ -415,29 +417,26 @@ private val TILE_H = 112.dp
 
 /** The car standing still: for tiles and small previews. */
 @Composable
-fun CarStill(modifier: Modifier) {
+fun CarStill(modifier: Modifier, car: CarModel = Cars.now) {
     val ctx = LocalContext.current
-    val img = remember { ctx.assets.open("stage/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
-    Image(img, "Kona", modifier, contentScale = ContentScale.Fit)
+    val img = remember(car) { try { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() } catch (_: java.io.FileNotFoundException) { null } }
+    if (img != null) Image(img, car.short, modifier, contentScale = ContentScale.Fit)
+    else Image(painterResource(R.drawable.ic_car), car.short, modifier, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Dim)) // no pictures of it yet
 }
 
 private fun groupTint(g: String) = when (g) { "Battery", "Charging" -> Green; "Tyres", "Temperatures" -> Amber; in Widgets.SCOPES -> Blue; else -> Page.HOME.tint }
 
-/** One reading as a phone tile: label, value with unit, a level line if it has one, and a line under it. */
+/** One reading as a phone tile, everything centred: what it is on top, the value in the very middle, and a level line or a few words at the foot. */
 @Composable
-fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean = false) = Column(
-    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.SpaceBetween,
+fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean = false) = Box(
+    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(horizontal = 14.dp, vertical = 12.dp),
 ) {
-    Text(w.label, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Row(verticalAlignment = Alignment.Bottom) {
-        val big = if (wide) 44.sp else 30.sp
-        Text(r.value, color = if (r.warn) Amber else Ink, fontSize = if (r.value.length > 9) big * 0.66f else if (r.value.length > 6) big * 0.8f else big,
-            fontWeight = FontWeight.Light, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-        if (r.unit.isNotEmpty()) Text(" ${r.unit}", color = Dim, fontSize = if (wide) 15.sp else 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = if (wide) 8.dp else 4.dp))
-    }
-    r.bar?.let { LightStrip(it * 100, false) }
-    Text(r.sub ?: " ", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(w.label, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopCenter))
+    val none = r.value.all { it == '–' }; val size = (if (wide) 44.sp else 32.sp) * (if (r.value.length > 9) .62f else if (r.value.length > 6) .8f else 1f)
+    Text(buildAnnotatedString { append(if (none) "–" else r.value); if (r.unit.isNotEmpty() && !none) withStyle(SpanStyle(color = Dim, fontSize = if (wide) 16.sp else 13.sp, fontWeight = FontWeight.Normal)) { append("\u00A0" + r.unit) } },
+        color = if (r.warn) Amber else Ink, fontSize = size, fontWeight = FontWeight.Medium, letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center))
+    if (r.bar != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(if (wide) .7f else .85f)) { LightStrip(r.bar * 100, false) }
+    else (if (none && w.group in listOf("Car", "Battery", "Temperatures", "Tyres")) "Not read yet" else r.sub)?.let { Text(it, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomCenter)) }
 }
 
 /** Battery level as a thin line of light; a slow shimmer runs along it while charging. */
