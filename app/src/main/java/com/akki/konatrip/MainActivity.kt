@@ -319,7 +319,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
         OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
     }
-    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) { ScreensPanel(); LooksPanel() }
+    if (remember { Cars.now.drawn(ctx) }) { ScreensPanel(); LooksPanel() }
     UnitsPanel()
     Panel("Electricity price") {
         var v by remember { mutableStateOf(f(Prefs.tariff(ctx))) }
@@ -400,10 +400,10 @@ fun UnitsPanel() = Panel("Units") {
 internal fun ScreensPanel() = Panel("Car screens") {
     val ctx = LocalContext.current; var on by remember { mutableStateOf(Prefs.screens(ctx)) }; var plain by remember { mutableStateOf(Prefs.plainCharge(ctx)) }
     fun set(v: List<Int>) { on = v; Prefs.setScreens(ctx, v) }
-    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("kona/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
+    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("${Cars.now.art}/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
         m.aspectRatio(528f / 253).clip(RoundedCornerShape(10.dp)).border(if (picked) 3.dp else 0.dp, if (picked) Green else Color.Transparent, RoundedCornerShape(10.dp)))
     Note("Switch on the screens you want in the car and put them in order. You swipe through them there. Changes show straight away.")
-    (on + (Prefs.SCREENS.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
+    (on + (Prefs.choices.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pic("screen$id", Modifier.width(92.dp).alpha(if (i < 0) .45f else 1f), false)
             Text(name, Modifier.weight(1f), color = if (i < 0) Dim else Ink, fontSize = 15.sp)
@@ -424,7 +424,7 @@ private fun LooksPanel() = Panel("Car screen theme") {
     val ctx = LocalContext.current; var on by remember { mutableIntStateOf(Prefs.look(ctx)) }
     Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme. Each one is light by day and dark at night, with Android Auto.")
     Prefs.LOOKS.withIndex().chunked(2).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("kona/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("${Cars.now.art}/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
             Column(Modifier.weight(1f).selectable(on == i, role = Role.RadioButton) { on = i; Prefs.setLook(ctx, i) }) {
                 Image(pic, null, Modifier.fillMaxWidth().aspectRatio(528f / 253).clip(RoundedCornerShape(12.dp)).border(if (on == i) 3.dp else 0.dp, if (on == i) Green else Color.Transparent, RoundedCornerShape(12.dp)))
                 Text(name, Modifier.padding(top = 6.dp, bottom = 8.dp), color = if (on == i) Green else Ink, fontWeight = if (on == i) FontWeight.SemiBold else FontWeight.Normal)

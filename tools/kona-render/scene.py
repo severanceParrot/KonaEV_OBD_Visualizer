@@ -7,12 +7,13 @@ from render import *
 CHASE=(180,12,10.5,(0,0,.75)); XRAY=(222,29,11.2,(0,0,.5)); FRONT=POSE['front']; N1,N2=44,24
 def cam_at(cam,a,b,t): POSE['front'],POSE['behind']=a,b; look(cam,64*t)
 def drive_unit():
+    F=.3 if TIAGO else 0 # its front axle sits that much further back
     out=[]; m=mat('unit',0xaab0b7,rough=.35,metal=.6); d=mat('unit2',0x5c6167,rough=.45,metal=.4)
     def cyl(r,l,x,y,z,mt):
-        bpy.ops.mesh.primitive_cylinder_add(radius=r,depth=l,location=(x,y,z),rotation=(0,math.pi/2,0),vertices=64); q=bpy.context.object; b=q.modifiers.new('b','BEVEL'); b.width=.015; b.segments=3; q.data.materials.append(mt); out.append(q)
+        bpy.ops.mesh.primitive_cylinder_add(radius=r,depth=l,location=(x,y+F,z),rotation=(0,math.pi/2,0),vertices=64); q=bpy.context.object; b=q.modifiers.new('b','BEVEL'); b.width=.015; b.segments=3; q.data.materials.append(mt); out.append(q)
         for p in q.data.polygons: p.use_smooth=len(p.vertices)==4
     cyl(.175,.36,.12,-1.27,.42,m); cyl(.185,.03,.22,-1.27,.42,d); cyl(.185,.03,.02,-1.27,.42,d); cyl(.15,.16,-.16,-1.27,.42,d); cyl(.022,1.4,0,-1.27,.36,d)
-    bpy.ops.mesh.primitive_cube_add(size=1,location=(.04,-1.2,.70)); q=bpy.context.object; q.scale=(.46,.36,.15); b=q.modifiers.new('b','BEVEL'); b.width=.02; b.segments=3; q.data.materials.append(d); out.append(q)
+    bpy.ops.mesh.primitive_cube_add(size=1,location=(.04,-1.2+F,.70)); q=bpy.context.object; q.scale=(.46,.36,.15); b=q.modifiers.new('b','BEVEL'); b.width=.02; b.segments=3; q.data.materials.append(d); out.append(q)
     return out
 if __name__=='__main__':
     glb,out,part=sys.argv[1],sys.argv[2],sys.argv[3]; os.makedirs(out+'/hi',exist_ok=True); os.makedirs(out+'/path',exist_ok=True)

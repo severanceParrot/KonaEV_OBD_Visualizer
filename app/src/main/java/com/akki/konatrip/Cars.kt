@@ -56,6 +56,8 @@ enum class CarModel(val make: String, val title: String, val short: String, val 
     /** Where its pictures are: the phone's, and the drawn car screen's (internal build only). */
     val stage get() = if (folder.isEmpty()) "stage" else "stage-$folder"
     val art get() = folder.ifEmpty { "kona" }
+    /** Has the pictures the drawn car screen is made of. A car without them gets the tiles. */
+    fun drawn(c: Context) = "points.json" in c.assets.list(art).orEmpty()
 }
 
 /**

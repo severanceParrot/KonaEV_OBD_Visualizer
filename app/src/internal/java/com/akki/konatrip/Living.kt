@@ -124,7 +124,7 @@ class Living(private val art: CarArt, private val assets: AssetManager) {
     /** Flight pictures unpack one at a time as the camera gets there. */
     private fun fly(i: Int): Bitmap? {
         if (!busy && i != asked) { asked = i; busy = true; val into = (0..2).first { it != ready && it != shown }
-            art.task { try { val b = bytes[i] ?: assets.open("kona/s%02d.webp".format(java.util.Locale.US, i)).use { it.readBytes() }.also { bytes[i] = it }
+            art.task { try { val b = bytes[i] ?: art.open("s%02d.webp".format(java.util.Locale.US, i)).use { it.readBytes() }.also { bytes[i] = it }
                 slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }); ready = into } finally { busy = false } } }
         shown = ready; return slots.getOrNull(shown)
     }
@@ -200,7 +200,8 @@ class Living(private val art: CarArt, private val assets: AssetManager) {
     /** Energy on its way: out of the cells, up through the inverter to the motor and the front wheels, or back again. */
     private fun stream(a: Float) {
         val kw = abs(art.power); if (!on || kw < .8f) return; val n = 5 + (min(kw, 100f) * .16f).roundToInt(); val col = blend(energy, 0xFFFFFF, .25f)
-        for ((l, way) in WAYS.withIndex()) for (i in 0 until n) { val u = turn(i.toFloat() / n + art.flow * .035f + l * .13f); val w = u * (way.size / 3 - 1); val j = min(w.toInt(), way.size / 3 - 2); val t = w - j; fun q(k: Int) = art.mix(way[j * 3 + k], way[j * 3 + 3 + k], t)
+        val nose = if (Cars.now.art == "tiago") .3f else 0f // the Tiago's front wheels are that much further back
+        for ((l, way) in WAYS.withIndex()) for (i in 0 until n) { val u = turn(i.toFloat() / n + art.flow * .035f + l * .13f); val w = u * (way.size / 3 - 1); val j = min(w.toInt(), way.size / 3 - 2); val t = w - j; fun q(k: Int) = art.mix(way[j * 3 + k], way[j * 3 + 3 + k], t).let { if (k == 1) it + nose * cut((1 - it) / 1.9f) else it }
             val away = at(q(0), q(1), q(2)); val r = (.03f + .02f * cut(kw / 60)) * cw / 2 / HALF / away; val e = a * cut(min(u, 1 - u) * 9); glow(px, py, r * 4.2f, energy, .5f * e); c.drawCircle(px, py, r, ink(col, e)) }
     }
 
@@ -269,14 +270,15 @@ class Living(private val art: CarArt, private val assets: AssetManager) {
             } else { // parked, or just coming to life
                 val x = a * cut(there * 2 - 1) * if (on) cut((3.6f - up) / .4f) else 1f; say(x); val count = if (on) art.out(up / 2.2f) else 1f
                 art.text(c, "Drive", 32f, 60f, 34f, k.ink, bold = true); art.figure(c, d.soc?.let { (it * count).roundToInt().toString() } ?: "–", "%", 32f, 186f, 120f); art.text(c, if (on) "Ready" else "Waiting for the car", 32f, 236f, 29f, if (on) k.green else k.soft, bold = true)
-                val t = d.tyres; val low = t?.any { it.low } == true; val ok = t != null && t.none { it.waiting }
+                val tyres = Cars.now.sendsAll; val t = d.tyres; val low = t?.any { it.low } == true; val ok = t != null && t.none { it.waiting }
                 if (wide) { say(x); art.text(c, "Range", right, 212f, 25f, k.ink); art.figure(c, d.range?.let { (Units.d(it) * count).roundToInt().toString() } ?: "–", Units.dU, right, 276f, 64f, max = SIDE); art.bar(c, right, 344f, SIDE, 1.5f, k.mid, .5f)
-                    art.text(c, "Tyres", right, 384f, 25f, k.ink); art.text(c, if (low) "Check" else if (ok) "Good" else "Waiting", right, 446f, 56f, if (low) k.amber else k.ink, bold = true, max = SIDE) }
-                else { say(x); art.facts(c, CarArt.Fact("Range", d.range?.let { (Units.d(it) * count).roundToInt().toString() } ?: "–", Units.dU), CarArt.Fact("Tyres", if (low) "Check" else if (ok) "Good" else "–", "", low)) } }
-            View.XRAY -> { val t = d.battC; val gap = d.cells.takeIf { it.isNotEmpty() }?.let { (it.max() - it.min()) * 1000 }
+                    if (tyres) { art.text(c, "Tyres", right, 384f, 25f, k.ink); art.text(c, if (low) "Check" else if (ok) "Good" else "Waiting", right, 446f, 56f, if (low) k.amber else k.ink, bold = true, max = SIDE) }
+                    else { art.text(c, "Battery health", right, 384f, 25f, k.ink); art.figure(c, d.soh?.roundToInt()?.toString() ?: "–", "%", right, 446f, 56f, max = SIDE) } }
+                else { say(x); art.facts(c, CarArt.Fact("Range", d.range?.let { (Units.d(it) * count).roundToInt().toString() } ?: "–", Units.dU), if (tyres) CarArt.Fact("Tyres", if (low) "Check" else if (ok) "Good" else "–", "", low) else CarArt.Fact("Battery health", d.soh?.roundToInt()?.toString() ?: "–", "%")) } }
+            View.XRAY -> { val t = d.battC; val gap = d.gapMv
                 head("X-ray", kw, "kW", if (!on) "Nothing is moving" else if (home) "wheels to battery" else "battery to wheels", color = if (on && abs(art.power) > 1) energy or (0xFF shl 24) else k.ink)
                 list(CarArt.Fact("Battery temperature", t?.let { Units.t((it.first + it.second) / 2.0).roundToInt().toString() } ?: "–", Units.tU, note = t?.let { val m = (it.first + it.second) / 2; if (m < 12) "Cold: less power and range" else if (m < 38) "Just right" else "Warm" } ?: ""),
-                    CarArt.Fact("Motor", d.rpm?.let { abs(it).toString() } ?: "–", "rpm", note = if (wide) "Turns a minute" else ""), CarArt.Fact("Gap between cells", gap?.roundToInt()?.toString() ?: "–", "mV", (gap ?: 0.0) > 60, if (wide) "Smaller is healthier" else "")) }
+                    if (!Cars.now.sendsAll) CarArt.Fact("Battery health", d.soh?.roundToInt()?.toString() ?: "–", "%", note = if (wide) "Of what it held when new" else "") else CarArt.Fact("Motor", d.rpm?.let { abs(it).toString() } ?: "–", "rpm", note = if (wide) "Turns a minute" else ""), CarArt.Fact("Gap between cells", gap?.roundToInt()?.toString() ?: "–", "mV", (gap ?: 0.0) > 60, if (wide) "Smaller is healthier" else "")) }
             View.MAP -> { val world = d.log.world; val back = world?.let { hypot(it.x, it.y) * 1.4 }; val spare = if (left != null && back != null) left!! - back else null; val place = if (world?.toHome == false) "where you set off" else "home"
                 if (spare == null) head("Range map", "–", "", if (d.range == null) "Shows once the car answers" else "Shows once the GPS has a fix") else if (spare > 0) head("Range map", km(spare), Units.dU, "you can still drive around", "and then reach $place with 10 %") else head("Range map", km(-spare), Units.dU, "short of $place", "Charge on the way", k.amber)
                 list(CarArt.Fact("Range", km(d.range), Units.dU), CarArt.Fact(if (world?.toHome == false) "Back to the start" else "Home", km(back), Units.dU, note = if (wide) "By road, about" else ""), CarArt.Fact("Battery there", d.backSoc?.roundToInt()?.toString() ?: "–", "%", (d.backSoc ?: 99.0) < 20, if (wide) "If you head there now" else "")) }

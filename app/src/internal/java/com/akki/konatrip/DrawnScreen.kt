@@ -32,7 +32,7 @@ class DrawnCarService : CarAppService() {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         else HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
     override fun onCreateSession() = object : Session() {
-        override fun onCreateScreen(intent: Intent): Screen = DrawnScreen(carContext)
+        override fun onCreateScreen(intent: Intent): Screen = if (Cars.now.drawn(carContext)) DrawnScreen(carContext) else CarScreen(carContext)
     }
 }
 
@@ -44,7 +44,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var surface: SurfaceContainer? = null
     private var visible = Rect()
     private var card = Rect() // split screen: our half, widest seen (the buttons may take a bite out of it while they show)
-    private val art = CarArt(c.assets)
+    private var art = CarArt(c.assets); private var model = Cars.now
     private var start = 0L
     private var pages = Prefs.screens(c) // the ones chosen on the phone, in that order
     private var page = Prefs.aaPage(c).takeIf { it in pages } ?: pages[0]
@@ -165,6 +165,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
         }
+        if (model != Cars.now) { model = Cars.now; art = CarArt(carContext.assets); past = null; roads = null; home = null; tally = null; log = CarFacts.Log() } // another one picked on the phone
         look = Prefs.look(carContext) // it can be changed on the phone too
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null

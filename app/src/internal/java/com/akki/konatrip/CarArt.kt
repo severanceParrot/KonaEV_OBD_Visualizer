@@ -53,8 +53,10 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
 
     private val work = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
     private val stills = ConcurrentHashMap<String, Bitmap>(); private val asked = HashSet<String>()
+    private val dir = Cars.now.art
+    internal fun open(n: String) = try { assets.open("$dir/$n") } catch (_: java.io.FileNotFoundException) { assets.open("kona/$n") } // what isn't of the car is kept once
     internal fun still(n: String): Bitmap? {
-        if (asked.add(n)) task { stills[n] = assets.open("kona/$n.webp").use { BitmapFactory.decodeStream(it)!! }.apply { setHasMipMap(true) } }
+        if (asked.add(n)) task { stills[n] = open("$n.webp").use { BitmapFactory.decodeStream(it)!! }.apply { setHasMipMap(true) } }
         return stills[n]
     }
     internal fun task(f: () -> Unit) { val done = work.submit { runCatching(f) }; if (wait) done.get() }
@@ -68,7 +70,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
             asking = i; busy = true; val into = (0..2).first { it != ready && it != shown }
             task {
                 try {
-                    val b = flight[i] ?: assets.open("kona/f%03d.webp".format(Locale.US, i)).use { it.readBytes() }.also { flight[i] = it }
+                    val b = flight[i] ?: open("f%03d.webp".format(Locale.US, i)).use { it.readBytes() }.also { flight[i] = it }
                     slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }); ready = into; readyAt = i
                 } finally { busy = false }
             }
@@ -77,7 +79,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
     }
 
     /** Where things are in the front picture, as parts of its width and height: the cable, and the top of each cell (row by row from the back). */
-    private val points by lazy { org.json.JSONObject(assets.open("kona/points.json").use { it.reader().readText() }) }
+    private val points by lazy { org.json.JSONObject(open("points.json").use { it.reader().readText() }) }
     private val cable by lazy { points.getJSONArray("cable").let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getDouble(0).toFloat() to p.getDouble(1).toFloat() } } } }
     private val cells by lazy { points.getJSONArray("cells").let { a -> List(a.length()) { a.getJSONArray(it).let { q -> FloatArray(8) { i -> q.getJSONArray(i / 2).getDouble(i % 2).toFloat() } } } } }
 
@@ -498,11 +500,11 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
     private fun battery(c: Canvas, d: CarFacts) {
         title(c, "Battery health")
         val mean = d.cells.average(); val low = d.cells.indices.filter { (d.cells[it] - mean) * 1000 < -30 }; val mv = d.log.sagMv; val bad = low.isNotEmpty() || (mv ?: 0.0) > 60
-        val state = if (d.cells.isEmpty()) "Cells not read yet" else if (!bad) "All 90 cells pulling together" else if (low.size == 1) "Cell ${low[0] + 1} is falling behind" else if (low.isEmpty()) "One cell drops under load" else "${low.size} cells falling behind"
+        val state = if (d.cells.isEmpty()) (if (mv != null && mv > 60) "One cell drops under load" else d.gapMv?.let { "Cells are ${it.roundToInt()} mV apart" } ?: "Cells not read yet") else if (!bad) "All ${d.cells.size} cells pulling together" else if (low.size == 1) "Cell ${low[0] + 1} is falling behind" else if (low.isEmpty()) "One cell drops under load" else "${low.size} cells falling behind"
         val cap = d.log.capacity; val part = cap?.let { it / CAPACITY_KWH } ?: d.soh?.let { it / 100 }
         if (cap != null) head(c, one(cap), "kWh", "is what it still holds, of ${f(CAPACITY_KWH)} when new") else head(c, whole(d.soh), "%", if (d.soh == null) "Not read yet" else "healthy, as the car reports it")
         val col = if ((part ?: 1.0) < .8) k.amber else k.green; pill(c, 32f, HEAD + 62, m - 64, 28f, k.line); part?.let { pill(c, 32f, HEAD + 62, ((m - 64) * it.coerceAtMost(1.0) * grow).toFloat(), 28f, col) }
-        pill(c, 32f, HEAD + 108, 16f, 16f, if (d.cells.isEmpty()) k.mid else if (bad) k.amber else k.green); text(c, state, 58f, HEAD + 126, 27f, k.ink, bold = true); part?.let { text(c, "${(it * 100).roundToInt()} % of new", m - 32, HEAD + 126, 25f, align = 1) }
+        pill(c, 32f, HEAD + 108, 16f, 16f, if (d.gapMv == null) k.mid else if (bad) k.amber else k.green); text(c, state, 58f, HEAD + 126, 27f, k.ink, bold = true); part?.let { text(c, "${(it * 100).roundToInt()} % of new", m - 32, HEAD + 126, 25f, align = 1) }
         facts(c, Fact("Cell gap on hard pulls", whole(mv), "mV", (mv ?: 0.0) > 60, if (mv == null) "Shows after a hard pull" else if (mv > 60) "The weakest cell is dropping" else "Healthy, under 60", mv?.let { it / 120 }),
             Fact("Fastest charge right now", whole(d.fastKw), "kW", note = "Of ${CarFacts.DC_KW.roundToInt()} at best, if you plugged in", part = d.fastKw?.let { it / CarFacts.DC_KW }),
             Fact("Lost while parked", one(d.log.parkedPct), "% a day", (d.log.parkedPct ?: 0.0) >= 1, if (d.log.parkedPct == null) "Shows after three days parked" else "Your average between drives", d.log.parkedPct?.let { it / 2 }))

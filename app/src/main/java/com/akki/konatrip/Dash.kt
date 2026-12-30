@@ -195,7 +195,7 @@ object Dash {
     fun sides(tokens: List<String>) = rows(tokens).flatMap { l -> listOfNotNull(l.left?.to("l"), l.right?.to("r"), l.full?.to("w")) }.toMap()
 
     /** Your own readings, pinned on Live. */
-    val PHONE_DEFAULT = listOf("soh", "odo", "outside", "cabin")
+    val PHONE_DEFAULT get() = listOf("soh", "odo") + if (Cars.now.sendsAll) listOf("outside", "cabin") else listOf("batt", "cells")
     val BUILTIN = linkedMapOf("p.car" to "Car", "p.trip" to "Current trip", "p.range" to "Range since full charge", "p.tyres" to "Tyres and temperatures")
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */

@@ -71,6 +71,8 @@ Android Auto hides sideloaded apps of this kind, even with its "Unknown sources"
 5. If the sideloaded build is installed, move the data: **Back up trips** in the old app, install the Play app, **Restore** in the new one, then uninstall the old one.
 6. In the car, open **Kona Trips** from the Android Auto launcher (needs car app API 6 or later, which current Android Auto has).
 
+**Cars:** `Cars.kt` has the list (`CarModel`), each one's OBD decoder and per-car folders and prefs: use `Cars.dir` and `Cars.prefs`, never `filesDir` directly. Phone pictures are in `assets/stage*`, the drawn car screen's in `src/internal/assets/<art>`; both come from `tools/kona-render` (car screen: render.py, scene.py; phone: `stage/`; `tiago.py` turns the petrol model into the EV).
+
 **Car screens:** `play` = tiles, for any track. `internal` (`./gradlew bundleInternalRelease`) = the drawn, moving screen in `app/src/internal`, for Play's internal testing track only; never upload or promote it to closed, open or production.
 
 **Updating later:** raise `versionCode` and `versionName` in `app/build.gradle.kts`, run `./gradlew bundlePlayRelease`, and the owner uploads a new internal testing release.

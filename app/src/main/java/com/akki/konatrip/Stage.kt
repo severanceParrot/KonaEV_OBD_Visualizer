@@ -152,7 +152,8 @@ fun animationsOff(c: Context) = Settings.Global.getFloat(c.contentResolver, Sett
 /** Decodes frames into three bitmaps in turn, so playing them allocates nothing. */
 private class Frames(private val ctx: Context) {
     private val pool = arrayOfNulls<Bitmap>(3); private var next = 0
-    fun load(name: String): ImageBitmap = ctx.assets.open("${Cars.now.stage}/$name.webp").use { s ->
+    fun load(name: String): ImageBitmap = try { read(name) } catch (_: java.io.FileNotFoundException) { ImageBitmap(1, 1) } // no pictures of this car yet: an empty stage
+    private fun read(name: String): ImageBitmap = ctx.assets.open("${Cars.now.stage}/$name.webp").use { s ->
         val bytes = s.readBytes()
         val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = pool[next] }
         val b = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o) }.getOrNull() ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)

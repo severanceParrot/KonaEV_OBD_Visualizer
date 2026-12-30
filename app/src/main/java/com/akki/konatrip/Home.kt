@@ -1,5 +1,7 @@
 package com.akki.konatrip
 
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.ColumnScope
@@ -420,8 +422,9 @@ private val TILE_H = 112.dp
 @Composable
 fun CarStill(modifier: Modifier, car: CarModel = Cars.now) {
     val ctx = LocalContext.current
-    val img = remember(car) { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
-    Image(img, car.short, modifier, contentScale = ContentScale.Fit)
+    val img = remember(car) { try { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() } catch (_: java.io.FileNotFoundException) { null } }
+    if (img != null) Image(img, car.short, modifier, contentScale = ContentScale.Fit)
+    else Image(painterResource(R.drawable.ic_car), car.short, modifier, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Dim)) // no pictures of it yet
 }
 
 private fun groupTint(g: String) = when (g) { "Battery", "Charging" -> Green; "Tyres", "Temperatures" -> Amber; in Widgets.SCOPES -> Blue; else -> Page.HOME.tint }

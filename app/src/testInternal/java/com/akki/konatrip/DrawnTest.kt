@@ -66,7 +66,7 @@ class DrawnTest {
     private fun shot(name: String, page: Int, d: CarFacts, w: Int = 800, h: Int = 720, at: Float = 5f, dark: Boolean = false, look: String = Prefs.LOOKS[0], bar: Int = 0, plain: Boolean = false) {
         val b = Bitmap.createBitmap(w, h + bar, Bitmap.Config.ARGB_8888); val c = Canvas(b); val art = CarArt(ctx.assets, wait = true)
         var t = 0f; while (t < at) { art.draw(c, Rect(0, 0, w, h), t, page, page, 9f, 1, 6, d, dark, look = look, plain = plain); t += .1f }
-        File("build/outputs/drawn").mkdirs(); File("build/outputs/drawn/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/outputs/drawn/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bg = b.getPixel(2, h - 3) // something drawn in the middle, whatever has been read
         assertTrue(name, (0 until w step 4).any { x -> (h / 5..h * 4 / 5 step 4).any { y -> b.getPixel(x, y) != bg } })
     }
@@ -79,6 +79,16 @@ class DrawnTest {
         Prefs.SCREENS.keys.forEach { shot("screen$it", it, if (it == 0) scene() else drive, 1055, 505) }; shot("charge0", CarArt.CHARGE, charging(false), 1055, 505); shot("charge1", CarArt.CHARGE, charging(false), 1055, 505, plain = true)
         shot("classic", CarArt.CLASSIC, brake, 1055, 505, dark = true, bar = 126); shot("classic-split", CarArt.CLASSIC, drive, 520, 620); shot("classic-charge", CarArt.CHARGE, charging(true), 1055, 505, dark = true, bar = 126, plain = true); shot("classic-none", CarArt.CLASSIC, CarFacts())
     }
+    /** The Tiago, with what it sends: every page, and the pictures Settings shows. */
+    @Test fun tiago() { Cars.choose(ctx, CarModel.TIAGO24); try {
+        val c = CarData(socBms = 74.0, socDisplay = 74.0, soh = 97.0, voltage = 329.0, current = 60.0, battMinC = 29, battMaxC = 31, cellMinV = 3.281, cellMaxV = 3.292); val l = CarFacts.Log(12.0, true, 22.0, emptyList(), null, 23.2, .4, 21.0)
+        val d = CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c, trip = trips[0], kmh = 52.0), trips, null), .6, CarFacts.bars(log, 10.0), false, l); assertEquals(11.0, d.gapMv!!, 1e-6)
+        assertEquals((0..4).toList(), Prefs.screens(ctx)); for (p in Prefs.choices.keys) { shot("tiago/screen$p", p, d, 1055, 505); shot("tiago/night$p", p, d, 1055, 505, dark = true, bar = 126) }
+        val on = c.copy(current = -20.8).let { x -> CarFacts.of(Snap(x, LiveState(running = true, car = x, charge = ChargeSession(now - 70 * 60_000, now, 52.0, 74.0, 5.3, 6.8, true)), trips, null), .6, emptyList(), false, l) }
+        shot("tiago/charge0", CarArt.CHARGE, on, 1055, 505); shot("tiago/charge1", CarArt.CHARGE, on, 1055, 505, plain = true); Prefs.LOOKS.forEachIndexed { i, n -> shot("tiago/look$i", CarArt.COCKPIT, d, 1055, 505, look = n) }
+        val b = Bitmap.createBitmap(1055, 505, Bitmap.Config.ARGB_8888); val art = CarArt(ctx.assets, wait = true); var t = 0f; while (t < 9f) { if (t in 6f..6.05f) art.tap(); art.draw(Canvas(b), Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, d, true, now = 51.0 to 52.0); t += .1f }
+        File("build/outputs/drawn/tiago/xray.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    } finally { Cars.choose(ctx, CarModel.KONA39) } }
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)

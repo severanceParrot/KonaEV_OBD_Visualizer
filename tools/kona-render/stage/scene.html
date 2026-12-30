@@ -1,0 +1,23 @@
+<!doctype html><body style="margin:0;background:#101216"><canvas id=c></canvas>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as T from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const W=780,H=800,r=new T.WebGLRenderer({canvas:c,antialias:true,alpha:true,preserveDrawingBuffer:true});r.setSize(W,H);r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=1.05;r.setClearColor(0,0);
+const s=new T.Scene();const pm=new T.PMREMGenerator(r);
+// studio: dark room with long softboxes, so the paint gets clean Tesla-style highlights
+const room=new T.Scene();room.background=new T.Color(0x0b0c0e);
+const box=(w,h,x,y,z,i,col=0xffffff)=>{const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(col).multiplyScalar(i),side:2}));m.position.set(x,y,z);m.lookAt(0,0,0);room.add(m);return m};
+box(9,3,0,7,0,9);box(1.2,7,-7,2.5,3,5);box(1.2,7,7,2.5,-3,5);box(8,.7,0,2.6,8,4);box(8,.7,0,2.6,-8,4);
+s.environment=pm.fromScene(room,.02).texture;s.environmentIntensity=.95;
+const key=new T.DirectionalLight(0xffffff,1.6);key.position.set(3,7,5);s.add(key);
+const rimA=new T.PointLight(0xffffff,0,30,1.4),rimB=new T.PointLight(0xffffff,0,30,1.4);s.add(rimA,rimB);
+const g=await new GLTFLoader().loadAsync('tiago-ev.glb');const car=g.scene;s.add(car);
+const b=new T.Box3().setFromObject(car),sz=b.getSize(new T.Vector3()),ct=b.getCenter(new T.Vector3());
+const k=4.18;car.scale.setScalar(k);car.position.set(-ct.x*k,-b.min.y*k,-ct.z*k);
+const mats={};car.traverse(o=>{if(o.isMesh){const m=o.material;const n=(m.name.match(/EV_(.*)$/)||[,m.name])[1];mats[n]=mats[n]||m}});
+window.info={size:sz.toArray(),center:ct.toArray(),mats:Object.keys(mats),col:Object.fromEntries(Object.entries(mats).map(([n,m])=>[n,[m.color.getHexString(),m.metalness,m.roughness,m.opacity,!!m.map]]))};
+Object.assign(window,{T,s,r,car,mats,rimA,rimB,W,H});
+window.cam=new T.PerspectiveCamera(26,W/H,.1,100);
+window.shot=(p,t,fov)=>{cam.fov=fov||26;cam.position.set(...p);cam.lookAt(new T.Vector3(...t));cam.updateProjectionMatrix();r.render(s,cam)};
+window.ready=1;
+</script>
