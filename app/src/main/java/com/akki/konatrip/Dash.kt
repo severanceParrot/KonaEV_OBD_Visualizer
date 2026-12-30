@@ -7,7 +7,11 @@ import kotlin.math.roundToInt
 class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, val tally: Tally?,
            val now: Long = System.currentTimeMillis(), val tariff: Double = 8.0) {
     val soc get() = car.socDisplay ?: car.socBms
-    val per100 = recentPer100(listOfNotNull(live.trip?.takeIf { live.recording }) + trips) // same as range everywhere
+    /** Your recent driving, moved by today's temperature and how this trip is going. Same everywhere range is shown. */
+    val prediction = predict(trips, live.trip?.takeIf { live.recording }, car.outdoorC)
+    val per100 = prediction.per100
+    /** What moved the range most, e.g. "Faster driving −9 km"; null when it's about your usual. */
+    val rangeWhy get() = soc?.let { prediction.why(kwhLeft(it, car.soh)) }
     val rangeKm get() = soc?.let { kwhLeft(it, car.soh) / per100 * 100 }
     /** This trip while recording, else the last one. */
     val trip get() = live.trip?.takeIf { live.recording } ?: trips.firstOrNull()
@@ -57,7 +61,7 @@ object Widgets {
     private val TYRES = listOf("Front left", "Front right", "Rear left", "Rear right")
     private fun tyre(i: Int) = Widget("tyre$i", "Tyre ${TYRES[i].lowercase()}", "Tyres") { s ->
         val t = s.car.tyres?.getOrNull(i)
-        Reading(Units.pf(t?.first), Units.pU, t?.let { "${Units.deg(it.second.toDouble())} · ${TYRES[i].lowercase()}" }, t != null && t.first < 30)
+        Reading(if (t?.first?.isNaN() == true) "––" else Units.pf(t?.first), Units.pU, t?.takeIf { !it.first.isNaN() }?.let { "${Units.deg(it.second.toDouble())} · ${TYRES[i].lowercase()}" }, t != null && t.first < 30)
     }
 
     /** The same figures for each stretch: ids "cur.km", "last.km", "full.km" and so on. */
@@ -101,7 +105,6 @@ object Widgets {
         Widget("speed", "Speed", "Car") { s -> Reading(f(s.live.kmh?.takeIf { s.live.recording }?.let { Units.spd(it) } ?: 0.0, 0), Units.sU) },
         Widget("power", "Power", "Car") { s -> Reading(f(s.live.car.powerKw, 0), "kW", "Live, minus = regen") },
         Widget("aux", "12 V battery", "Car") { s -> Reading(f(s.car.auxV), "V", null, (s.car.auxV ?: 13.0) < 12.2) },
-        Widget("car", "Car with tyre pressures", "Car", big = true) { s -> Reading(if (s.ready) "READY" else "OFF") },
         // ---- Battery ----
         Widget("soc", "Battery level", "Battery") { s -> Reading(s.soc?.let { "${it.roundToInt()}" } ?: "––", "%", null, (s.soc ?: 100.0) <= 15, s.soc?.let { it / 100 }) },
         Widget("range", "Range", "Battery") { s -> Reading(s.rangeKm?.let { "${Units.d(it).roundToInt()}" } ?: "––", Units.dU, "At ${Units.ef(s.per100)} ${Units.eU}") },
@@ -142,10 +145,6 @@ object Widgets {
             Reading(s.car.tyres?.let { t -> pairs(t.map { Units.deg(it.second.toDouble()) }) } ?: "––", "", "Front L R · rear L R")
         },
         tyre(0), tyre(1), tyre(2), tyre(3),
-        // ---- The original Car tab, as whole sections ----
-        Widget("s.charge", "Range and charge", "Original sections", big = true, phoneOnly = true) { s -> Reading(s.rangeKm?.let { "${Units.d(it).roundToInt()}" } ?: "––", Units.dU) },
-        Widget("s.health", "Battery health and cells", "Original sections", big = true, phoneOnly = true) { s -> Reading(f(s.car.soh), "%") },
-        Widget("s.odo", "Odometer, cycles and 12 V", "Original sections", big = true, phoneOnly = true) { s -> Reading(s.car.odoKm?.let { "%,d".format(Units.d(it.toDouble()).roundToInt()) } ?: "––", Units.dU) },
     )
     private val byId = all.associateBy { it.id }
     /** Ids from 0.31, when trip readings followed the trip being driven, else the last one. */
@@ -195,7 +194,8 @@ object Dash {
     /** Where each id ends up: "l", "r" or "w". */
     fun sides(tokens: List<String>) = rows(tokens).flatMap { l -> listOfNotNull(l.left?.to("l"), l.right?.to("r"), l.full?.to("w")) }.toMap()
 
-    val PHONE_DEFAULT = listOf("car", "s.charge", "s.health", "s.odo")
+    /** Your own readings, pinned on Live. */
+    val PHONE_DEFAULT = listOf("soh", "odo", "outside", "cabin")
     val BUILTIN = linkedMapOf("p.car" to "Car", "p.trip" to "Current trip", "p.range" to "Range since full charge", "p.tyres" to "Tyres and temperatures")
     val CAR_DEFAULT = BUILTIN.keys.map { CarPage(it) }
     /** Readings on one of your car pages; more gets too small to read on a 7 inch screen. */

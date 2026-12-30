@@ -31,6 +31,12 @@ class ExportTest {
         assertEquals(36.0, j.getJSONObject("summary").getJSONObject("tyrePressurePsi").getJSONObject("FL").getDouble("max"), 1e-6)
         Sample.COLS.forEach { assertTrue(it, TripExport.COLUMNS[it]!!.isNotBlank()) }
 
+        val csv = TripExport.csv(ctx, t).trim().lines().map { it.split(',') }
+        assertEquals(601, csv.size)
+        assertEquals(setOf(4 + Sample.COLS.size), csv.map { it.size }.toSet())
+        assertEquals("30", csv[1][csv[0].indexOf("Outside (C)")])
+        assertEquals(t.km, csv.last()[2].toDouble(), 0.01); assertEquals(t.kwh, csv.last()[3].toDouble(), 0.01)
+
         val zip = ZipFile(TripExport.allFile(ctx))
         val names = zip.entries().toList().map { it.name }
         assertTrue(names.containsAll(listOf("README.md", "trips.csv", "trips/$id.csv")))

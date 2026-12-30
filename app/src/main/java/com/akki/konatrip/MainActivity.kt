@@ -11,12 +11,42 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.Switch
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.background
@@ -33,28 +63,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.res.painterResource
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,24 +98,33 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Blue, onPrimary = Ink, background = Bg, surface = CardC, onSurface = Ink, secondaryContainer = Edge)) {
-                App()
-            }
+            KonaTheme { App() }
         }
     }
 }
 
+/**
+ * Four tabs with the car (see [Stage]) moving in one shot behind them, and settings at the top right of each. A page
+ * opened from a tab goes back to that tab, Maintenance to the settings it is in; back on a tab goes Home.
+ */
 @Composable
-fun App() {
+fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current)) {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableStateOf(start) }
+    var tab by rememberSaveable { mutableStateOf(start.takeIf { it in TABS } ?: Page.HOME) }
+    var back by rememberSaveable { mutableStateOf(tab) }
     var open by remember { mutableStateOf<TripSummary?>(null) }
-    var designing by rememberSaveable { mutableStateOf(false) }
     val live by TripService.live.collectAsState()
     // Live values when connected; anything missing falls back to the last value the car reported
     val saved = remember(live.running, live.recording, live.status) { CarStore.load(ctx) }
     val car = live.car.or(saved)
     val savedAt = remember(live.running, live.recording, live.status) { CarStore.savedAt(ctx) }
+    val past = remember { mutableStateListOf<Pair<Long, LiveState>>() } // the last minutes, for the live graph
+    LaunchedEffect(live) { val now = System.currentTimeMillis(); if (live.car.powerKw != null) past += now to live; past.removeAll { it.first < now - PAST } }
+    val stage = remember { Stage(still).also { it.page = start } }
+    val kept = rememberSaveableStateHolder()
+    fun go(to: Page) { back = if (to == Page.CARE && page == Page.SETUP) page else tab; if (to in TABS) { tab = to; back = Page.HOME } else kept.removeState(to); stage.scroll = 0f; page = to }
+    BackHandler(page != Page.HOME) { go(back) }
     BackHandler(open != null) { open = null }
     // Ask again on launch if location was turned off (or "all the time" is missing once a car is chosen)
     val askLocation = rememberLocationAsk()
@@ -109,51 +133,98 @@ fun App() {
         if (!asked) { asked = true
             if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) || (AutoStart.car(ctx) != null && !has(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION))) askLocation() }
     }
-    Scaffold(
-        containerColor = Bg,
-        bottomBar = {
-            NavigationBar(containerColor = Bg, tonalElevation = 0.dp) {
-                val bolt = painterResource(R.drawable.ic_bolt)
-                listOf("Car" to rememberVectorPainter(Icons.Filled.Home), "Trips" to rememberVectorPainter(Icons.AutoMirrored.Filled.List), "Charging" to bolt,
-                    "Health" to rememberVectorPainter(Icons.Filled.Favorite), "Upkeep" to rememberVectorPainter(Icons.Filled.Build), "Setup" to rememberVectorPainter(Icons.Filled.Settings))
-                    .forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(
-                            selected = tab == i && open == null && !designing, onClick = { tab = i; open = null; designing = false },
-                            icon = { Icon(icon, label) }, label = { Text(label, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Ink, indicatorColor = Color.Transparent, unselectedIconColor = Dim.copy(alpha = .6f), unselectedTextColor = Dim.copy(alpha = .6f), selectedTextColor = Ink),
-                        )
+    val shown = if (page == Page.HOME && live.recording) Page.DRIVE else page // Home turns into the drive when you set off
+    stage.page = shown; stage.plugged = live.charge != null; stage.dc = live.charge?.dc == true
+    if (still) stage.step(0f)
+    else LaunchedEffect(stage) { stage.run() }
+    val inset = WindowInsets.systemBars.asPaddingValues()
+
+    CompositionLocalProvider(LocalStage provides stage) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+            StageView(stage, still, inset.calculateTopPadding())
+            AnimatedContent(
+                targetState = open ?: shown,
+                transitionSpec = {
+                    // the new page rises once the car is under way; the old one is gone at once
+                    (fadeIn(tween(420, 140)) + slideInVertically(spring(.8f, 220f)) { it / 14 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(200)) { it / 40 })
+                },
+                label = "page",
+            ) { target ->
+                if (target is TripSummary) { CoversStage(); CompositionLocalProvider(LocalTint provides Blue) { TripDetail(target) { open = null } } }
+                else kept.SaveableStateProvider(target) {
+                    CompositionLocalProvider(LocalTint provides (target as Page).tint) {
+                        when (target) {
+                            Page.HOME -> HomeScreen(live, car, savedAt, { open = it }, ::go)
+                            Page.TRIPS -> TripsScreen(live) { open = it }
+                            Page.DRIVE -> DriveScreen(live, car, past)
+                            Page.CHARGE -> { var edits by remember { mutableIntStateOf(0) }
+                                val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }
+                                ChargingScreen(ChargeLog.withLive(sessions, live.charge), remember { allPer100(TripStore.listCached(ctx)) }, live.charge != null,
+                                    kw = -(live.car.powerKw ?: 0.0), battC = live.car.battMaxC,
+                                    onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
+                            Page.HEALTH -> HealthScreen(live, car, savedAt, ::go)
+                            Page.TYRES -> TyresScreen(car, savedAt)
+                            Page.CARE -> CareScreen(car)
+                            Page.SETUP -> SetupScreen(::go)
+                            Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(tab) }) }
+                        }
                     }
+                }
             }
-        },
-    ) { pad ->
-        AnimatedContent(
-            targetState = open ?: if (designing) "designer" else tab,
-            transitionSpec = { (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 24 }) togetherWith fadeOut(tween(180)) },
-            modifier = Modifier.padding(pad).fillMaxSize().background(Bg),
-            label = "screen",
-        ) { target ->
-            when (target) {
-                is TripSummary -> TripDetail(target) { open = null }
-                "designer" -> DesignerScreen(live, car, savedAt, { designing = false })
-                0 -> HomeScreen(live, car, savedAt, onCustomise = { designing = true }) { tab = it }
-                1 -> TripsScreen(live) { open = it }
-                2 -> { var edits by remember { mutableIntStateOf(0) }
-                       val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }
-                       ChargingScreen(ChargeLog.withLive(sessions, live.charge), remember { allPer100(TripStore.listCached(ctx)) }, live.charge != null,
-                           onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
-                3 -> HealthScreen(live, car, savedAt)
-                4 -> MaintenanceScreen(car)
-                else -> SetupScreen { designing = true }
+            if (open == null && !stage.covered && shown != Page.DESIGNER) {
+                val top = shown in TABS || shown == Page.DRIVE
+                TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
+                if (shown == Page.SETUP) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
+                else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
         }
     }
 }
 
+/** Settings on a tab, back on a page opened from one. A tab's name joins it once its heading has scrolled away. */
 @Composable
-fun Screen(content: @Composable () -> Unit) = Column(
-    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-) { content() }
+private fun TopBar(stage: Stage, inset: Dp, back: (() -> Unit)?, settings: (() -> Unit)?) {
+    fun up() = ((stage.scroll - 24) / 40).coerceIn(0f, 1f)
+    Row(Modifier.fillMaxWidth().drawBehind { drawRect(Brush.verticalGradient(.7f to Bg, 1f to Color.Transparent), alpha = up()) }
+        .padding(start = if (back == null) 20.dp else 8.dp, end = 16.dp, top = inset + 8.dp, bottom = 16.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (back != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) { Ico(Icons24.BACK, size = 24.dp, label = "Back") }
+        Text(stage.page.title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).graphicsLayer { if (back == null) { alpha = up(); translationY = (1 - up()) * 8.dp.toPx() } })
+        if (settings != null) RoundButton(Icons24.GEAR, "Settings", onClick = settings)
+    }
+}
+
+private val TAB_ICONS = listOf(Icons24.HOME, Icons24.ROUTE, Icons24.PULSE, Icons24.BOLT)
+
+@Composable
+private fun TabBar(tab: Page, inset: Dp, modifier: Modifier, go: (Page) -> Unit) = Box(
+    modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, .6f to Bg)).padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = inset + 8.dp)) {
+    Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(32.dp)).background(Color(0xFF1C2027)).padding(4.dp)) {
+        TABS.forEachIndexed { i, p ->
+            val on = p == tab
+            val c by animateColorAsState(if (on) p.tint.takeIf { it != Page.HOME.tint } ?: Ink else Dim, tween(240), label = "tab")
+            val bg by animateColorAsState(if (on) p.tint.copy(alpha = .16f) else Color.Transparent, tween(240), label = "tab light")
+            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(bg).selectable(on, role = Role.Tab) { go(p) },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Ico(TAB_ICONS[i], c, 24.dp)
+                Text(p.title, color = c, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+/**
+ * A scrolling page. With a [title] it is a tab: its name, then [hero] left clear for the car. [cover] = a page inside
+ * a page, with its own way back and no tab bar.
+ */
+@Composable
+fun Screen(hero: Int = 64, title: String? = null, cover: Boolean = false, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    if (!cover) ScrollsCar(scroll)
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(if (cover || title != null) 8 else hero, !cover)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (title != null) { Header(title); Spacer(Modifier.height((hero - 80).dp)) }
+        content()
+    }
+}
 
 fun has(ctx: android.content.Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -183,13 +254,17 @@ fun rememberLocationAsk(): () -> Unit {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-fun SetupScreen(design: () -> Unit = {}) = Screen {
+fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ico(Icons24.TOOL, Amber, 28.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Maintenance", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
+        Ico(Icons24.GO, Soft, 20.dp)
+    }
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var dongle by remember { mutableStateOf(Prefs.dongle(ctx)) }
-    Header("Setup")
-    Panel("OBD dongle") {
+    Panel("OBD adapter") {
         Note("Pair the Vgate in Bluetooth settings first. It shows up as Android-Vlink, PIN 1234 or 0000. Then pick it below.")
         OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings") }
         if (!granted) Button(onClick = { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Allow Bluetooth access") }
@@ -235,9 +310,10 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         }
     }
     Panel("Dashboards") {
-        Note("Choose what the Car tab and each car screen page show, with a live preview.")
-        OutlinedButton(onClick = design) { Text("Customise dashboards") }
+        Note("Choose the readings pinned on Home and on each Android Auto page, with a live preview.")
+        OutlinedButton(onClick = { go(Page.DESIGNER) }) { Text("Customise dashboards") }
     }
+    if (remember { ctx.assets.list("kona").orEmpty().contains("look0.webp") }) { ScreensPanel(); LooksPanel() }
     UnitsPanel()
     Panel("Electricity price") {
         var v by remember { mutableStateOf(f(Prefs.tariff(ctx))) }
@@ -277,9 +353,9 @@ fun SetupScreen(design: () -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips 0.36 · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
+    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the 39.2 kWh Kona Electric · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
-    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app.")
+    Note("3D model: \"2019 Hyundai Kona EV\" by tonielpro520 on Sketchfab, licensed CC BY 4.0. Rendered for this app. Typeface: Figtree, SIL Open Font License.")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("3D model on Sketchfab", color = Dim) }
     Spacer(Modifier.height(8.dp))
 }
@@ -292,7 +368,7 @@ fun UnitsPanel() = Panel("Units") {
     var v by remember { mutableIntStateOf(0) } // bumps to redraw after a change
     @Composable fun <T : Enum<T>> pick(name: String, all: Array<T>, cur: T, label: (T) -> String, set: (T) -> Unit) = Column {
         Text(name, color = Dim, fontSize = 12.sp)
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             all.forEach { e -> Chip(label(e), if (e == cur) Ink else Dim, Modifier.clickable { set(e); Units.save(ctx); v++ }) }
         }
     }
@@ -303,11 +379,49 @@ fun UnitsPanel() = Panel("Units") {
         Column {
             Text("Efficiency", color = Dim, fontSize = 12.sp)
             listOf(Units.Eff.entries.take(3), Units.Eff.entries.drop(3)).forEach { row ->
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { e -> Chip(e.label, if (e == Units.eff) Ink else Dim, Modifier.clickable { Units.eff = e; Units.save(ctx); v++ }) }
                 }
             }
         }
         Note((if (Units.eff != Units.Eff.KWH100) "14 kWh/100 km is ${Units.ef(14.0)} ${Units.eU}. " else "") + "Applies here and on the car screen.")
     }
+}
+
+/** Which pages the drawn car screen has and in what order; internal build only, like the themes. */
+@Composable
+internal fun ScreensPanel() = Panel("Car screens") {
+    val ctx = LocalContext.current; var on by remember { mutableStateOf(Prefs.screens(ctx)) }; var plain by remember { mutableStateOf(Prefs.plainCharge(ctx)) }
+    fun set(v: List<Int>) { on = v; Prefs.setScreens(ctx, v) }
+    @Composable fun pic(name: String, m: Modifier, picked: Boolean) = Image(remember { ctx.assets.open("kona/$name.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }, null,
+        m.aspectRatio(528f / 253).clip(RoundedCornerShape(10.dp)).border(if (picked) 3.dp else 0.dp, if (picked) Green else Color.Transparent, RoundedCornerShape(10.dp)))
+    Note("Switch on the screens you want in the car and put them in order. You swipe through them there. Changes show straight away.")
+    (on + (Prefs.SCREENS.keys - on.toSet())).forEach { id -> key(id) { val i = on.indexOf(id); val name = Prefs.SCREENS.getValue(id)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pic("screen$id", Modifier.width(92.dp).alpha(if (i < 0) .45f else 1f), false)
+            Text(name, Modifier.weight(1f), color = if (i < 0) Dim else Ink, fontSize = 15.sp)
+            if (i >= 0) listOf(-1 to "up", 1 to "down").forEach { (by, way) -> val can = i + by in on.indices
+                Text(if (by < 0) "↑" else "↓", Modifier.clip(RoundedCornerShape(50)).clickable(can, "Move $name $way") { set(on.toMutableList().apply { add(i + by, removeAt(i)) }) }.semantics { contentDescription = "Move $name $way" }.padding(horizontal = 9.dp, vertical = 10.dp), color = if (can) Ink else Dim.copy(alpha = .3f), fontSize = 18.sp) }
+            Switch(i >= 0, { set(if (it) on + id else on - id) }, Modifier.semantics { contentDescription = name }, enabled = i < 0 || on.size > 1)
+        } } }
+    Text("While charging", color = Ink, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf("Full-screen light" to false, "Classic" to true).forEach { (name, v) -> Column(Modifier.weight(1f).selectable(plain == v, role = Role.RadioButton) { plain = v; Prefs.setPlainCharge(ctx, v) }) {
+            pic(if (v) "charge1" else "charge0", Modifier.fillMaxWidth(), plain == v); Text(name, Modifier.padding(top = 6.dp), color = if (plain == v) Green else Ink) } }
+    }
+}
+
+/** Which look the drawn car screen's Power and speed page takes; only the internal build has the pictures, so only it shows this. */
+@Composable
+private fun LooksPanel() = Panel("Car screen theme") {
+    val ctx = LocalContext.current; var on by remember { mutableIntStateOf(Prefs.look(ctx)) }
+    Note("How the Power and speed page looks in the car. You can also tap that page on the car screen to go to the next theme. Each one is light by day and dark at night, with Android Auto.")
+    Prefs.LOOKS.withIndex().chunked(2).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        row.forEach { (i, name) -> val pic = remember { ctx.assets.open("kona/look$i.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+            Column(Modifier.weight(1f).selectable(on == i, role = Role.RadioButton) { on = i; Prefs.setLook(ctx, i) }) {
+                Image(pic, null, Modifier.fillMaxWidth().aspectRatio(528f / 253).clip(RoundedCornerShape(12.dp)).border(if (on == i) 3.dp else 0.dp, if (on == i) Green else Color.Transparent, RoundedCornerShape(12.dp)))
+                Text(name, Modifier.padding(top = 6.dp, bottom = 8.dp), color = if (on == i) Green else Ink, fontWeight = if (on == i) FontWeight.SemiBold else FontWeight.Normal)
+            } }
+        if (row.size == 1) Spacer(Modifier.weight(1f))
+    } }
 }

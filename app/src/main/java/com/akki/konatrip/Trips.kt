@@ -42,7 +42,7 @@ data class Sample(
             return Sample(v[0].toLong(), d("lat"), d("lon"), d("alt"), d("kmh"), d("soc"), d("kw"), d("battC"), d("ced"), d("cec"),
                 d("outC"), d("volt"), d("amp"), d("battMinC"), d("cellMin"), d("cellMax"), d("inletC"), d("auxV"), d("socBms"),
                 d("maxRegenKw"), d("maxPowerKw"), d("inC"), d("odo"),
-                listOf("tpFL", "tpFR", "tpRL", "tpRR").map(::d), listOf("ttFL", "ttFR", "ttRL", "ttRR").map(::d), d("soh"))
+                listOf("tpFL", "tpFR", "tpRL", "tpRR").map { psiOf(d(it)) }, listOf("ttFL", "ttFR", "ttRL", "ttRR").map(::d), d("soh"))
         }
     }
 }
@@ -186,6 +186,11 @@ object TripStore {
 
     fun csvFile(c: Context, id: Long) = File(dir(c), "$id.csv")
 
+    /** The car's undecoded replies during a trip, every 30 s, so readings we can't decode yet can be worked out from old drives. */
+    fun rawFile(c: Context, id: Long) = File(dir(c), "$id.raw")
+    fun logRaw(c: Context, id: Long, raws: Map<String, String>) = rawFile(c, id).appendText(
+        "${System.currentTimeMillis()}\n" + raws.entries.joinToString("") { "${it.key} -> ${it.value.replace("\r", " | ").replace("\n", " ")}\n" })
+
     fun samples(c: Context, id: Long): List<Sample> = trimIdleTail(rawSamples(c, id))
 
     /** Every logged sample, idle tail included. */
@@ -199,7 +204,7 @@ object TripStore {
     fun save(c: Context, id: Long, all: List<Sample>) {
         val s = trimIdleTail(all)
         val sum = summarize(id, s)
-        if (sum.km < 0.3) File(dir(c), "$id.csv").delete()
+        if (sum.km < 0.3) { File(dir(c), "$id.csv").delete(); rawFile(c, id).delete() }
         else File(dir(c), "$id.sum").writeText(sum.line())
     }
 
@@ -231,7 +236,7 @@ object TripStore {
     }
 
     fun delete(c: Context, id: Long) {
-        File(dir(c), "$id.route").delete(); File(dir(c), "$id.place").delete(); File(dir(c), "$id.stat").delete(); File(dir(c), "$id.csv").delete(); File(dir(c), "$id.sum").delete() }
+        rawFile(c, id).delete(); File(dir(c), "$id.route").delete(); File(dir(c), "$id.place").delete(); File(dir(c), "$id.stat").delete(); File(dir(c), "$id.csv").delete(); File(dir(c), "$id.sum").delete() }
 
     /** Finishes trips left half-written if the app was killed mid-drive. */
     fun recover(c: Context) {
@@ -307,7 +312,20 @@ object Prefs {
     /** ₹ per kWh from the wall. GUESS 8 until Akki gives the real tariff. */
     fun tariff(c: Context) = p(c).getFloat("tariff", 8f).toDouble()
     fun setTariff(c: Context, v: Double) = p(c).edit().putFloat("tariff", v.toFloat()).apply()
+    /** Battery % at which a watched charge sends an alert. */
+    fun chargeAlert(c: Context) = p(c).getInt("chargeAlert", 80)
+    fun setChargeAlert(c: Context, v: Int) = p(c).edit().putInt("chargeAlert", v).apply()
     /** Which Android Auto page was showing last (0-3). */
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
+    /** The looks of the drawn car screen's Power and speed page (internal build only), and which one is on; the first is what you get until you pick. Pictures: assets kona/look0.webp… */
+    val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono")
+    fun look(c: Context) = p(c).getInt("theme", 0)
+    fun setLook(c: Context, v: Int) = p(c).edit().putInt("theme", v).apply()
+    /** The drawn car screen's pages by number (6 is Charging, which comes up by itself), and the ones shown, in order; never none. Pictures: assets kona/screen0.webp… */
+    val SCREENS = mapOf(0 to "Drive, living scene", 7 to "Drive, classic", 1 to "Power and speed", 2 to "This trip", 3 to "Since last charge", 4 to "Battery health", 5 to "Tyres")
+    fun screens(c: Context) = p(c).getString("screens", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it in SCREENS }.distinct().ifEmpty { (0..5).toList() }
+    fun setScreens(c: Context, v: List<Int>) = p(c).edit().putString("screens", v.joinToString(",")).apply()
+    fun plainCharge(c: Context) = p(c).getBoolean("plainCharge", false)
+    fun setPlainCharge(c: Context, v: Boolean) = p(c).edit().putBoolean("plainCharge", v).apply()
 }

@@ -91,6 +91,14 @@ class TripService : Service() {
 
     private fun nap(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) { }
 
+    private fun chargeAlert(soc: Double) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("charge", "Charge alert", NotificationManager.IMPORTANCE_HIGH))
+        nm.notify(90, Notification.Builder(this, "charge").setContentTitle("Kona at ${soc.toInt()}%")
+            .setContentText("Your charge reached the level you set.").setSmallIcon(R.drawable.ic_bolt).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+    }
+
     private fun loop() {
         TripStore.recover(this)
         var car = CarData()
@@ -101,11 +109,13 @@ class TripService : Service() {
         var n = 0
         val raws = linkedMapOf<String, String>()
         fun status(s: String) { live.value = live.value.copy(running = true, status = s, recording = trip != null) }
+        var slowAt = 0L; var sampleAt = 0L
         var lastMove = 0L
         var parked = false // trip closed because the car stood still; wait for it to move before a new one
         var prevSample: Sample? = null
         var chg: ChargeSession? = null; var lastChg = 0L
         var seenAt = 0L
+        var alerted = 0L // start of the charge whose alert has gone out
         var inflowSince = 0L // since when power has been flowing into the battery without a break
         fun endChargeIfStale(now: Long) { if (chg != null && now - lastChg > 60_000) { ChargeLog.add(this, chg!!); chg = null } }
         fun closeTripIfStale(now: Long) {
@@ -114,7 +124,7 @@ class TripService : Service() {
 
         while (running) {
             val addr = Prefs.dongle(this)
-            if (addr == null) { status("Pick your OBD dongle in Setup"); nap(3000); continue }
+            if (addr == null) { status("Pick your OBD adapter in Settings"); nap(3000); continue }
             try {
                 status("Connecting to dongle…")
                 ElmLink.open(this, addr).use { elm ->
@@ -127,13 +137,20 @@ class TripService : Service() {
                         raws["${Kona.FAST.hdr} ${Kona.FAST.pid}"] = raw.trim()
                         val ok = r != null && runCatching { car = Kona.apply(car, Kona.FAST.pid, r) }.isSuccess
                         if (ok) {
-                            val q = Kona.SLOW[n++ % Kona.SLOW.size]
-                            val (raw2, r2) = elm.query(q)
-                            raws["${q.hdr} ${q.pid}"] = raw2.trim()
-                            if (r2 != null) runCatching { car = Kona.apply(car, q.pid, r2) }
+                            // Power is what moves; temperatures, tyres and cells can wait, longer still in a launch or hard stop
+                            if (now - slowAt >= if (abs(n(car.powerKw)) > 25) 2_000 else 400) {
+                                slowAt = now
+                                val q = Kona.SLOW[n++ % Kona.SLOW.size]
+                                val (raw2, r2) = elm.query(q)
+                                raws["${q.hdr} ${q.pid}"] = raw2.trim()
+                                if (r2 != null) runCatching { car = Kona.apply(car, q.pid, r2) }
+                            }
                             lastOk = now
                             val l = loc?.takeIf { now - it.time < 5000 && it.accuracy < 30 }
                             val kmh = l?.takeIf { it.hasSpeed() }?.speed?.times(3.6)?.toDouble()
+                            // The trip log keeps its three or four rows a second, however fast the car answers
+                            if (now - sampleAt < 250) { live.value = live.value.copy(car = car); continue }
+                            sampleAt = now
                             val cells = car.cells.filterNotNull()
                             val sample = Sample(
                                 now, l?.latitude ?: Double.NaN, l?.longitude ?: Double.NaN,
@@ -144,7 +161,7 @@ class TripService : Service() {
                                 n(car.cellMinV ?: cells.minOrNull()), n(car.cellMaxV ?: cells.maxOrNull()),
                                 n(car.inletC), n(car.auxV), n(car.socBms), n(car.maxRegenKw), n(car.maxPowerKw),
                                 n(car.indoorC), n(car.odoKm),
-                                car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
+                                car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { if (it.first.isNaN()) Double.NaN else it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
                             )
                             val moved = moving(sample, prevSample)
                             prevSample = sample
@@ -166,6 +183,8 @@ class TripService : Service() {
                                 chg = ChargeLog.track(chg, car.socDisplay!!, inKw, now)
                                 ChargeLog.record(this, chg!!.start, now, car.socDisplay!!, inKw, car.battMinC, car.battMaxC)
                                 lastChg = now
+                                val at = Prefs.chargeAlert(this)
+                                if (chg!!.socFrom < at && chg!!.socTo >= at && alerted != chg!!.start) { alerted = chg!!.start; chargeAlert(chg!!.socTo) }
                             }
                             if (trip != null && (still > 600_000 || (still > 120_000 && abs(n(car.powerKw)) < 0.15))) {
                                 trip?.finish(); trip = null; parked = true
@@ -185,7 +204,9 @@ class TripService : Service() {
                         }
                         if (ok && now - lastSave > 5_000) { CarStore.save(this, car); lastSave = now }
                         if (ok && now - seenAt > 5_000) car.socDisplay?.let { ChargeLog.seen(this, it, now, chg != null); seenAt = now }
-                        if (now - lastDump > 30_000) { TripStore.dumpRaw(this, raws); lastDump = now }
+                        if (now - lastDump > 30_000) {
+                            TripStore.dumpRaw(this, raws); trip?.let { TripStore.logRaw(this, it.id, raws) }; lastDump = now
+                        }
                     }
                 }
             } catch (e: Exception) {

@@ -1,6 +1,13 @@
 package com.akki.konatrip
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -13,6 +20,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Image
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,6 +121,10 @@ object CarStore {
     }
 }
 
+/** Below this a tyre is called low, psi. */
+const val LOW_PSI = 30.0
+val WHEELS = listOf("Front left", "Front right", "Rear left", "Rear right")
+
 fun agoFmt(t: Long): String {
     if (t == 0L) return "never connected"
     val m = (System.currentTimeMillis() - t) / 60000
@@ -123,76 +134,269 @@ fun agoFmt(t: Long): String {
 fun sohVerdict(soh: Double?) = when { soh == null -> "–"; soh >= 95 -> "Excellent"; soh >= 88 -> "Good"; soh >= 80 -> "Fair"; else -> "Worn" }
 
 /**
- * The car at a glance, laid out as your phone dashboard ([Dash.phone]): by default the silver Kona with its tyre
- * pressures, charge, battery health and odometer, as it always was. Big items are whole sections; readings sit
- * two to a row. Everything animates once when the page opens, then stays still. Trips live on the Trips tab.
+ * Home: the car, how far it goes, anything that needs you, the last drive and charge, and the readings you pinned. The rest is a tap away.
  */
 @Composable
-fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, dash: List<String>? = null, onCustomise: (() -> Unit)? = null, preview: Boolean = false, goTab: (Int) -> Unit) = Column(
-    Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF161616), Bg), endY = 1400f)).verticalScroll(rememberScrollState()),
-) {
+fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) -> Unit = {}, go: (Page) -> Unit) {
     val ctx = LocalContext.current
-    val items = dash ?: remember { Dash.phone(ctx) }
     val trips = remember(s.recording) { TripStore.list(ctx) }
+    val log = remember { Logbook.list(ctx) }
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
     val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx))
-    val charging = s.charge != null
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (it[Manifest.permission.ACCESS_FINE_LOCATION] == true && it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx)
     }
     val connect = {
         when {
             s.running -> TripService.stop(ctx)
-            Prefs.dongle(ctx) == null -> goTab(5)
+            Prefs.dongle(ctx) == null -> go(Page.SETUP)
             else -> launcher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
         }
     }
-
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Kona", fontSize = 34.sp, fontWeight = FontWeight.Medium, color = Ink, letterSpacing = (-0.5).sp)
-            Text(when {
-                s.recording -> "Recording trip" + (s.trip?.let { " · ${Units.df(it.km)}" } ?: "")
-                charging -> "Charging"
-                !s.running && ChargeLog.last(ctx)?.let { it.live && it.end >= savedAt - 60_000 } == true -> "Was charging · ${agoFmt(savedAt)}"
-                s.running && s.car.socBms != null -> "Connected"
-                s.running -> "Looking for the car…"
-                savedAt == 0L -> "Not connected yet"
-                else -> "Parked · ${agoFmt(savedAt)}"
-            }, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+    val scroll = rememberScrollState()
+    var every by rememberSaveable { mutableStateOf(false) }
+    ScrollsCar(scroll)
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(8)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text("Kona", fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BatteryIcon(snap.soc, s.charge != null)
+                    Text(snap.soc?.let { "${it.roundToInt()}%" } ?: "Not read yet", color = Soft, fontSize = 16.sp, modifier = Modifier.padding(start = 8.dp))
+                }
+                val (state, colour) = when {
+                    s.charge != null -> ("Charging" + minutesTo(s)?.let { ", ${durFmt(it.first.toDouble())} to ${it.second}%" }.orEmpty()) to if (s.charge.dc) Blue else Green
+                    s.recording -> ("Driving" + s.trip?.let { ", ${Units.df(it.km)} so far" }.orEmpty()) to Blue
+                    s.running && s.car.socBms != null -> "Connected" to Green
+                    s.running -> "Looking for the car" to Soft
+                    savedAt == 0L -> "Not connected yet" to Dim
+                    else -> "Parked, seen ${agoFmt(savedAt)}" to Dim
+                }
+                Text(state, color = colour, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            RoundButton(Icons24.PLUG, when { !s.running -> "Connect to the car"; else -> "Disconnect from the car" }, if (!s.running) null else if (s.car.socBms != null) Green else Amber, connect)
+            Spacer(Modifier.width(56.dp)) // the settings button, which every tab has, sits here
         }
-        // the dashboard designer, where it's seen: top of the Car tab
-        onCustomise?.let { Text("Edit", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(50)).background(CardC).clickable(onClick = it).padding(horizontal = 14.dp, vertical = 8.dp)) }
-        BtChip(s.running, s.car.socBms != null, if (preview) ({}) else connect)
-    }
+        Spacer(Modifier.height(238.dp)) // the car stands here
+        RangeCard(snap, s.charge != null)
+        s.charge?.let { NowCard(Icons24.BOLT, if (it.dc) Blue else Green, "${f(-(s.car.powerKw ?: 0.0))} kW", "${f(it.kwh)} kWh added") { go(Page.CHARGE) } }
+        alerts(ctx, car, log, trips.isEmpty()).forEach { (title, sub, to) -> AlertCard(title, sub, setup = to == Page.SETUP) { go(to) } }
 
-    // Big items full width; readings in halves, left or right as placed
-    val rows = remember(items) { Dash.rows(items) }
-    rows.forEach { row -> DashRow(row, snap, trips) { goTab(3) } }
-    onCustomise?.let { TextButton(onClick = it, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { Text("Customise dashboards", color = Dim) } }
-    Spacer(Modifier.height(24.dp))
+        trips.firstOrNull()?.let { t -> Section("Last trip"); LastDrive(t) { open(t) } }
+        if (s.charge == null) LastCharge { go(Page.CHARGE) }
+
+        if (savedAt == 0L && !s.running) return@Column
+        val pins = remember { Dash.phone(ctx) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) { Box(Modifier.weight(1f)) { Section("Your car") }; TextButton({ go(Page.DESIGNER) }) { Text("Change", color = Soft) } }
+        MyReadings(pins, snap, trips)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).clickable(role = Role.Button) { every = !every }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (every) "Hide the other readings" else "Every reading the car sends", color = Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Ico(if (every) Icons24.UP else Icons24.DOWN, Soft, 18.dp)
+        }
+        if (every) AllReadings(car, pins.map(Dash::id).toSet())
+    }
 }
 
-/** One row of a phone dashboard: a big section, a full width reading, or two halves. [still] draws the car as a plain picture (thumbnails). */
+/** Everything the car sends, by part of the car. What it hasn't sent yet, and temperatures in [pinned], are left out. */
 @Composable
-fun DashRow(row: Dash.Line, snap: Snap, trips: List<TripSummary>, still: Boolean = false, openHealth: () -> Unit = {}) {
+fun AllReadings(car: CarData, pinned: Set<String> = emptySet()) {
+    @Composable fun group(title: String, vararg items: Triple<String, String?, String>) {
+        val have = items.mapNotNull { (n, v, u) -> v?.let { Triple(n, it, u) } }
+        if (have.isNotEmpty()) Panel(title) { Cells(have) }
+    }
+    fun n(v: Number?, d: Int = 0) = v?.let { f(it.toDouble(), d) }
+    fun big(v: Double?) = v?.let { "%,d".format(it.roundToInt()) }
+    fun t(v: Number?) = v?.let { f(Units.t(it.toDouble()), 0) }
+    group("Power", Triple("Now", n(car.powerKw, 1), "kW"), Triple("Voltage", n(car.voltage, 1), "V"), Triple("Current", n(car.current, 1), "A"),
+        Triple("Can give", n(car.maxPowerKw), "kW"), Triple("Can take back", n(car.maxRegenKw), "kW"))
+    group("Battery", Triple("On the dash", n(car.socDisplay, 1), "%"), Triple("Real level", n(car.socBms, 1), "%"), Triple("Energy left", (car.socDisplay ?: car.socBms)?.let { f(kwhLeft(it, car.soh)) }, "kWh"),
+        Triple("Lowest cell", n(car.cellMinV, 2), "V"), Triple("Highest cell", n(car.cellMaxV, 2), "V"), Triple("Cells apart", car.cellMaxV?.let { a -> car.cellMinV?.let { f((a - it) * 1000, 0) } }, "mV"))
+    group("Temperatures", *listOf("outside" to Triple("Outside", t(car.outdoorC), Units.tU), "cabin" to Triple("Cabin", t(car.indoorC), Units.tU), "coolant" to Triple("Coolant", t(car.inletC), Units.tU)).filter { it.first !in pinned }.map { it.second }.toTypedArray(),
+        *(if (car.moduleTemps.isNotEmpty()) car.moduleTemps.mapIndexed { i, c -> Triple("Module ${i + 1}", t(c), Units.tU) } else listOf(Triple("Battery", t(car.battMaxC), Units.tU))).toTypedArray())
+    car.tyres?.let { w -> Panel("Tyres") { w.indices.chunked(2).forEach { r -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { r.forEach { i ->
+        Stat(WHEELS[i], if (w[i].first.isNaN()) "Waiting" else Units.pf(w[i].first), if (w[i].first.isNaN()) "" else "${Units.pU}, ${Units.deg(w[i].second.toDouble())}", Modifier.weight(1f), color = if (w[i].first < LOW_PSI) Amber else Ink) } } } } }
+    group("Car", Triple("Odometer", big(car.odoKm?.let { Units.d(it.toDouble()) }), Units.dU), Triple("12 V battery", n(car.auxV, 1), "V"), Triple("Switched on", big(car.opHours), "h"),
+        Triple("Energy out", n(car.cedKwh?.div(1000), 2), "MWh"), Triple("Energy in", n(car.cecKwh?.div(1000), 2), "MWh"), Triple("Full cycles", big(car.cedKwh?.div(CAPACITY_KWH)), ""))
+}
+
+/** Minutes to the next stop, 80% or full, and which. */
+private fun minutesTo(s: LiveState): Pair<Int, Int>? {
+    val c = s.charge ?: return null; val kw = -(s.car.powerKw ?: return null); if (kw <= 0) return null
+    val goal = if (c.socTo < 80) 80 else 100
+    return Insights.minutesToCharge(c.socTo, kw, c.dc, goal.toDouble())?.let { it to goal }
+}
+
+/** What needs you, from real readings only: a low tyre, a job coming due, or no adapter chosen yet. */
+fun alerts(ctx: Context, car: CarData, log: List<LogEntry>, noTrips: Boolean = false, now: Long = System.currentTimeMillis()): List<Triple<String, String, Page>> = buildList {
+    if (Prefs.dongle(ctx) == null) add(Triple("Choose your adapter", "Then the car's own figures fill this page", Page.SETUP))
+    if (noTrips) add(Triple("Have trips in another copy?", "Save a backup there, then restore it in Settings", Page.SETUP))
+    car.tyres?.forEachIndexed { i, (psi, _) -> if (psi < LOW_PSI) add(Triple("${WHEELS[i]} tyre is low", "${Units.pf(psi)} ${Units.pU} when last read", Page.TYRES)) }
+    Logbook.reminders(log).filter { it.soon(car.odoKm, now) }.forEach { add(Triple("${it.name} is coming up", it.leftText(car.odoKm, now).replaceFirstChar(Char::uppercase), Page.CARE)) }
+}
+
+@Composable
+fun RoundButton(icon: String, label: String, dot: Color? = null, onClick: () -> Unit) = Box {
+    Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .08f)).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { Ico(icon, size = 22.dp, label = label) }
+    if (dot != null) Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape).background(Bg).padding(1.5.dp).clip(CircleShape).background(dot))
+}
+
+/** The battery as a small cell filled to its level. */
+@Composable
+private fun BatteryIcon(soc: Double?, charging: Boolean) {
+    val fill by animateFloatAsState(((soc ?: 0.0) / 100).toFloat().coerceIn(0f, 1f), tween(1200), label = "level")
+    Canvas(Modifier.size(35.dp, 15.dp)) {
+        val w = size.width - 4.dp.toPx(); val g = 3.2.dp.toPx(); val line = Color(0xFF7D8590)
+        drawRoundRect(line, size = Size(w, size.height), cornerRadius = CornerRadius(4.5.dp.toPx()), style = Stroke(1.6.dp.toPx()))
+        drawRoundRect(line, Offset(w + 1.6.dp.toPx(), size.height * .3f), Size(2.4.dp.toPx(), size.height * .4f), CornerRadius(1.2.dp.toPx()))
+        if (fill > 0) drawRoundRect(levelColor(soc, charging), Offset(g, g), Size((w - 2 * g) * fill, size.height - 2 * g), CornerRadius(1.8.dp.toPx()))
+    }
+}
+
+fun levelColor(soc: Double?, charging: Boolean = false) = if (charging) Green else when { soc == null -> Dim; soc <= 10 -> Red; soc <= 20 -> Amber; else -> Green }
+
+/** How far it goes now, what moved that, and the battery as a bar of light. */
+@Composable
+private fun RangeCard(snap: Snap, charging: Boolean) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(levelColor(snap.soc), .16f)).padding(16.dp)) {
+    if (snap.soc == null) { Text("Range", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text("Appears after the first connection to the car.", color = Soft, fontSize = 14.sp); return@Column }
+    val range by animateIntAsState(snap.rangeKm?.let { Units.d(it) }?.roundToInt() ?: 0, tween(1200), label = "range")
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(if (snap.rangeKm == null) "––" else "$range", fontSize = 60.sp, lineHeight = 60.sp, color = Ink, letterSpacing = (-2).sp, fontWeight = FontWeight.Medium)
+        Text(" ${Units.dU}", fontSize = 20.sp, color = Soft, modifier = Modifier.padding(bottom = 8.dp))
+        Spacer(Modifier.weight(1f))
+        snap.rangeWhy?.let { Chip(it, if ("−" in it) Amber else Green, Modifier.padding(bottom = 8.dp)) }
+    }
+    val fill by animateFloatAsState(((snap.soc ?: 0.0) / 100).toFloat().coerceIn(0f, 1f), tween(1400, easing = FastOutSlowInEasing), label = "bar")
+    val c = levelColor(snap.soc, charging)
+    Canvas(Modifier.fillMaxWidth().padding(top = 12.dp).height(14.dp)) {
+        val r = CornerRadius(size.height / 2); drawRoundRect(Color.White.copy(alpha = .08f), cornerRadius = r)
+        if (fill > 0) drawRoundRect(Brush.horizontalGradient(listOf(c.copy(alpha = .55f), c), endX = size.width * fill), size = Size((size.width * fill).coerceAtLeast(size.height), size.height), cornerRadius = r)
+    }
+    Text("Predicted range at ${Units.ef(snap.per100)} ${Units.eU}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+@Composable
+private fun NowCard(icon: String, tint: Color, big: String, sub: String, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(tint.copy(alpha = .2f)).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Ico(icon, tint, 30.dp)
+    Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text(big, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold); Text(sub, color = Soft, fontSize = 14.sp) }
+    Ico(Icons24.GO, Soft, 20.dp)
+}
+
+@Composable
+private fun AlertCard(title: String, sub: String, setup: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.lerp(Color(0xFF14161A), if (setup) Blue else Amber, .17f)).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Ico(if (setup) Icons24.PLUS else Icons24.WARN, if (setup) Blue else Amber, 24.dp)
+    Column(Modifier.padding(start = 16.dp)) { Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text(sub, color = Soft, fontSize = 14.sp) }
+}
+
+/** Half a row: a name and one picture of that part of the car, in its own light. */
+@Composable
+fun HomeCard(title: String, tint: Color, modifier: Modifier, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.height(186.dp).clip(RoundedCornerShape(24.dp)).background(lit(tint, .24f)).clickable(onClickLabel = "Open", onClick = onClick).padding(16.dp)) {
+    CardTitle(title); Spacer(Modifier.height(8.dp)); content()
+}
+
+@Composable
+private fun CardTitle(title: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Ico(Icons24.GO, Soft.copy(alpha = .7f), 16.dp)
+}
+
+@Composable
+fun Figure(value: String, unit: String, sub: String) = Column {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(value, color = Ink, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium)
+        Text(unit, color = Soft, fontSize = 18.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+    }
+    Text(sub, color = Soft, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2)
+}
+
+/** The last charge and what it cost, or a button to say so. */
+@Composable
+private fun LastCharge(onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    var edits by remember { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf(false) }
+    val c = remember(edits) { ChargeLog.last(ctx) } ?: return
+    if (editing) EditCharge(c, { editing = false }) { ChargeLog.update(ctx, it); editing = false; edits++ }
+    Section("Last charge")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(c.tint, .22f)).clickable(onClickLabel = "All charges", onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ico(Icons24.BOLT, c.tint, 28.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Text("${c.socFrom.roundToInt()}% to ${c.socTo.roundToInt()}%", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("${f(c.kwh)} kWh, ${agoFmt(c.end)}", color = Soft, fontSize = 14.sp)
+        }
+        CostChip(c) { editing = true }
+    }
+}
+
+/** The last drive with its route. */
+@Composable
+private fun LastDrive(t: TripSummary, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val route by produceState<List<Pair<Double, Double>>>(emptyList(), t.id) { value = withContext(Dispatchers.IO) { runCatching { TripStore.route(ctx, t.id) }.getOrDefault(emptyList()) } }
+    val places by produceState<Pair<String, String>?>(null, t.id) { value = withContext(Dispatchers.IO) { TripStore.places(ctx, t.id) } }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Blue, .26f)).clickable(onClickLabel = "Open", onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        RouteThumb(route, consColor(t.per100), Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF15202F)))
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start), color = Ink, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${Units.df(t.km)}, ${agoFmt(t.end)}", color = Soft, fontSize = 14.sp)
+            if (!t.per100.isNaN()) Text("${Units.ef(t.per100)} ${Units.eU}", color = consColor(t.per100), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Ico(Icons24.GO, Soft.copy(alpha = .7f), 16.dp)
+    }
+}
+
+/** Plain bars with a letter under each. */
+@Composable
+internal fun Bars(v: List<Double>, names: List<String>?, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, color: (Double) -> Color) {
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, tween(800, easing = FastOutSlowInEasing)) }
+    val top = maxOf(1.0, v.maxOrNull() ?: 1.0)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        v.forEachIndexed { i, x -> Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(Modifier.fillMaxWidth().height(height)) {
+                val h = maxOf(3.dp.toPx(), (size.height * x / top).toFloat() * grow.value)
+                drawRoundRect(if (x <= 0) Color.White.copy(alpha = .1f) else color(x), Offset(0f, size.height - h), Size(size.width, h), CornerRadius(5.dp.toPx().coerceAtMost(h / 2)))
+            }
+            names?.let { Text(it[i], color = Soft, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        } }
+    }
+}
+
+/** Your last drives by how much they used, green frugal to orange heavy. */
+@Composable
+fun EfficiencyCard(trips: List<TripSummary>) {
+    val last = trips.filter { it.km >= 1 && !it.per100.isNaN() }.take(14).reversed(); if (last.size < 3) return
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Blue, .24f)).padding(20.dp)) {
+        Text("How you've been driving", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Text(Units.ef(allPer100(last)), color = Ink, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium)
+            Text(" ${Units.eU}", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
+        }
+        Bars(last.map { it.per100 }, null, 60.dp, Modifier.padding(top = 8.dp), ::consColor)
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Last ${last.size} drives" + (if (last.size < 6) null else vsUsual(allPer100(last.takeLast(3)), allPer100(last.dropLast(3)))?.let { (t, _) -> ". Lately " + t.replaceFirstChar(Char::lowercase) }).orEmpty(), color = Soft, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text("Latest", color = Soft, fontSize = 13.sp) }
+    }
+}
+
+/** The readings you picked in the designer, two to a row unless placed full width. */
+@Composable
+fun MyReadings(ids: List<String>, snap: Snap, trips: List<TripSummary>, modifier: Modifier = Modifier) =
+    Column(modifier) { remember(ids) { Dash.rows(ids) }.forEach { DashRow(it, snap, trips) } }
+
+/** One row of your readings: a big section, a full width reading, or two halves. [still] skips the opening ripple (thumbnails). */
+@Composable
+fun DashRow(row: Dash.Line, snap: Snap, trips: List<TripSummary>, still: Boolean = false) {
     val car = snap.car
     val full = row.full?.let { Widgets.get(it) }
     when (full?.id) {
-        null -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        null -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(row.left, row.right).forEach { id -> Widgets.get(id ?: "")?.let { WidgetCell(it, snap, false, still, Modifier.weight(1f)) } ?: Spacer(Modifier.weight(1f)) }
         }
-        "car" -> if (still) CarStill(Modifier.fillMaxWidth().height(290.dp).padding(horizontal = 8.dp))
-            else CarTurntable(car.tyres, Modifier.fillMaxWidth().height(290.dp).padding(horizontal = 8.dp))
-        "s.charge" -> ChargeSection(snap, trips, snap.live.charge != null)
-        "s.health" -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(20.dp)).clickable(onClick = openHealth)) { HealthSection(car) }
-        "s.odo" -> OdoSection(car)
-        "cellmap" -> Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).clickable(onClick = openHealth).padding(16.dp)) {
-            Text("Cell map", color = Dim, fontSize = 12.sp)
-            if (car.cells.count { it != null } >= 10) { Spacer(Modifier.height(10.dp)); CellMap(car.cells, ripple = !still) }
-            else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        "cellmap" -> Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Green)).padding(16.dp)) {
+            Text("Cell map", color = Soft, fontSize = 13.sp)
+            if (car.cells.count { it != null } >= 10) { Spacer(Modifier.height(8.dp)); CellMap(car.cells, ripple = !still) }
+            else Text("Shows after connecting", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        else -> WidgetCell(full, snap, true, still, Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth())
+        else -> WidgetCell(full, snap, true, still, Modifier.padding(vertical = 8.dp).fillMaxWidth())
     }
 }
 
@@ -201,74 +405,28 @@ fun DashRow(row: Dash.Line, snap: Snap, trips: List<TripSummary>, still: Boolean
 fun WidgetCell(w: Widget, snap: Snap, wide: Boolean, still: Boolean = false, modifier: Modifier = Modifier) {
     if (w.id != "carpic") return DashTile(w, w.read(snap), modifier, wide)
     val r = w.read(snap)
-    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(16.dp)).background(CardC).padding(top = 10.dp, bottom = 6.dp)) {
+    Column(modifier.height(if (wide) 220.dp else TILE_H).clip(RoundedCornerShape(16.dp)).background(CardC).padding(top = 8.dp, bottom = 8.dp)) {
         Text(if (snap.ready) "READY" else r.value, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        CarStill(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 6.dp))
+        CarStill(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp))
     }
 }
 
 private val TILE_H = 112.dp
 
-/** The car's first turntable frame, without the 120-frame turntable: for small previews. */
+/** The car standing still: for tiles and small previews. */
 @Composable
 fun CarStill(modifier: Modifier) {
     val ctx = LocalContext.current
-    val img = remember { ctx.assets.list("car")!!.sorted().first().let { n -> ctx.assets.open("car/$n").use { BitmapFactory.decodeStream(it) }.asImageBitmap() } }
+    val img = remember { ctx.assets.open("stage/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
     Image(img, "Kona", modifier, contentScale = ContentScale.Fit)
 }
 
-/** Charge: a light strip filled to the battery level, range and % beside it. */
-@Composable
-private fun ChargeSection(snap: Snap, trips: List<TripSummary>, charging: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-    val ctx = LocalContext.current
-    val soc = snap.soc; val range = snap.rangeKm; val s = snap.live
-    val rangeAnim by animateIntAsState(range?.let { Units.d(it) }?.roundToInt() ?: 0, tween(1200), label = "range")
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(if (range == null) "––" else "$rangeAnim", fontSize = 56.sp, fontWeight = FontWeight.Light, color = Ink, letterSpacing = (-1).sp)
-        Text(" ${Units.dU}", fontSize = 18.sp, color = Dim, modifier = Modifier.padding(bottom = 11.dp))
-        Spacer(Modifier.weight(1f))
-        Text(soc?.let { "${it.roundToInt()}%" } ?: "––%", fontSize = 22.sp, color = Ink, fontWeight = FontWeight.Light, modifier = Modifier.padding(bottom = 10.dp))
-    }
-    LightStrip(soc, charging)
-    val since = CarStore.lastCharge(ctx)?.takeIf { !charging }?.let { (t, top) ->
-        val after = trips.filter { it.start >= t } + listOfNotNull(s.trip?.takeIf { s.recording })
-        if (after.sumOf { it.km } < 0.5) return@let null // nothing driven yet: the plain range line says more
-        "Since last charge  ${Units.df(after.sumOf { it.km }, 0)} · ${f(after.sumOf { it.kwh }, 1)} kWh · ${soc?.let { (top - it).coerceAtLeast(0.0).roundToInt() } ?: "–"}% used"
-    }
-    Text(if (soc == null) "Connect once to read the battery level" else since ?: "At your recent ${Units.ef(snap.per100)} ${Units.eU}",
-        color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-}
-
-/** Battery health: ring and the 90 cells. */
-@Composable
-private fun HealthSection(car: CarData) = Panel {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Ring(car.soh, if ((car.soh ?: 100.0) >= 88) Accent else Amber, Modifier.size(104.dp), small = true)
-        Column(Modifier.padding(start = 18.dp).weight(1f)) {
-            Text("Battery ${sohVerdict(car.soh).lowercase()}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Note(car.soh?.let { "Holds ≈ ${f(it / 100 * CAPACITY_KWH)} of ${f(CAPACITY_KWH)} kWh" } ?: "Health appears after connecting")
-            if (car.cells.count { it != null } >= 10) { Spacer(Modifier.height(10.dp)); CellMap(car.cells, ripple = true) }
-        }
-    }
-}
-
-/** Odometer, rolling into place, with cycles and 12 V underneath. */
-@Composable
-private fun OdoSection(car: CarData) = Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
-    Note("Odometer")
-    Row(verticalAlignment = Alignment.Bottom) {
-        RollingNumber(car.odoKm?.let { "%,d".format(Units.d(it.toDouble()).roundToInt()) } ?: "––", 40.sp)
-        Text(" ${Units.dU}", fontSize = 16.sp, color = Dim, modifier = Modifier.padding(bottom = 8.dp))
-    }
-    val cycles = car.cedKwh?.let { "${(it / CAPACITY_KWH).roundToInt()} battery cycles" }
-    val aux = car.auxV?.let { "12 V battery ${f(it)} V" }
-    Text(listOfNotNull(cycles, aux).joinToString("  ·  "), color = if ((car.auxV ?: 13.0) < 12.2) Amber else Dim, fontSize = 13.sp)
-}
+private fun groupTint(g: String) = when (g) { "Battery", "Charging" -> Green; "Tyres", "Temperatures" -> Amber; in Widgets.SCOPES -> Blue; else -> Page.HOME.tint }
 
 /** One reading as a phone tile: label, value with unit, a level line if it has one, and a line under it. */
 @Composable
 fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean = false) = Column(
-    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 12.dp),
+    modifier.height(if (wide) 132.dp else TILE_H).clip(RoundedCornerShape(24.dp)).background(lit(groupTint(w.group), .18f)).padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.SpaceBetween,
 ) {
     Text(w.label, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -276,7 +434,7 @@ fun DashTile(w: Widget, r: Reading, modifier: Modifier = Modifier, wide: Boolean
         val big = if (wide) 44.sp else 30.sp
         Text(r.value, color = if (r.warn) Amber else Ink, fontSize = if (r.value.length > 9) big * 0.66f else if (r.value.length > 6) big * 0.8f else big,
             fontWeight = FontWeight.Light, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-        if (r.unit.isNotEmpty()) Text(" ${r.unit}", color = Dim, fontSize = if (wide) 15.sp else 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = if (wide) 8.dp else 5.dp))
+        if (r.unit.isNotEmpty()) Text(" ${r.unit}", color = Dim, fontSize = if (wide) 15.sp else 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = if (wide) 8.dp else 4.dp))
     }
     r.bar?.let { LightStrip(it * 100, false) }
     Text(r.sub ?: " ", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -288,7 +446,7 @@ fun LightStrip(soc: Double?, charging: Boolean) {
     val fill by animateFloatAsState(((soc ?: 0.0) / 100).toFloat().coerceIn(0f, 1f), tween(1400, easing = FastOutSlowInEasing), label = "soc")
     // only animates while charging, so a parked car's page goes fully still
     val shimmer = if (charging) rememberInfiniteTransition(label = "chg").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "s").value else 0f
-    val c = if ((soc ?: 100.0) > 15) Ink else Red
+    val c = levelColor(soc)
     Canvas(Modifier.fillMaxWidth().height(14.dp)) {
         val y = size.height / 2; val x = size.width * fill
         drawLine(Edge, Offset(0f, y), Offset(size.width, y), 2.dp.toPx(), StrokeCap.Round)
@@ -304,121 +462,3 @@ fun LightStrip(soc: Double?, charging: Boolean) {
     }
 }
 
-/** Odometer-style number: each digit rolls up from 0 into place, left to right. */
-@Composable
-fun RollingNumber(text: String, size: androidx.compose.ui.unit.TextUnit) = Row {
-    text.forEachIndexed { i, ch ->
-        val d = ch.digitToIntOrNull()
-        if (d == null) Text("$ch", fontSize = size, color = Ink, fontWeight = FontWeight.Light)
-        else {
-            val a = remember { Animatable(0f) }
-            LaunchedEffect(d) { delay(i * 70L); a.animateTo(d.toFloat(), tween(900 + i * 60, easing = FastOutSlowInEasing)) }
-            val lo = a.value.toInt(); val fr = a.value - lo
-            Box(Modifier.clipToBounds()) {
-                Text("8", fontSize = size, color = Color.Transparent, fontWeight = FontWeight.Light) // fixes the box size
-                Text("$lo", fontSize = size, color = Ink, fontWeight = FontWeight.Light, modifier = Modifier.graphicsLayer { translationY = -fr * this.size.height })
-                if (fr > 0f) Text("${(lo + 1) % 10}", fontSize = size, color = Ink, fontWeight = FontWeight.Light, modifier = Modifier.graphicsLayer { translationY = (1 - fr) * this.size.height })
-            }
-        }
-    }
-}
-
-
-/** Small monochrome Bluetooth status: white when talking to the car, grey otherwise. Tap to connect or disconnect. */
-@Composable
-fun BtChip(running: Boolean, carAnswering: Boolean, onClick: () -> Unit) {
-    val c = if (running) Ink else Dim
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(CardC).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Canvas(Modifier.size(14.dp, 18.dp)) {
-            val w = size.width; val h = size.height
-            val p = androidx.compose.ui.graphics.Path().apply {
-                moveTo(w * .1f, h * .28f); lineTo(w * .9f, h * .72f); lineTo(w * .5f, h * .95f); lineTo(w * .5f, h * .05f)
-                lineTo(w * .9f, h * .28f); lineTo(w * .1f, h * .72f)
-            }
-            drawPath(p, c, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-        }
-        if (running && !carAnswering) { Spacer(Modifier.width(6.dp)); PulseDot(Dim, pulse = true) }
-        Text(if (!running) "  Off" else if (carAnswering) "  On" else "  Searching", color = c, fontSize = 13.sp)
-    }
-}
-
-@Composable
-fun PulseDot(color: Color, pulse: Boolean) {
-    val a by rememberInfiniteTransition(label = "pulse").animateFloat(1f, if (pulse) .25f else 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
-    Box(Modifier.size(8.dp).clip(CircleShape).background(color.copy(alpha = a)))
-}
-
-/**
- * The silver Kona from 120 frames pre-rendered off the 3D model ("2019 Hyundai Kona EV" by tonielpro520 on Sketchfab, CC BY 4.0).
- * Still until you drag it; then it follows your finger and coasts to a stop. No 3D engine, so nothing to crash.
- */
-// Tyres on frame 000 of the turntable (800 × 477 px): the visible side is the car's right, so those two
-// wheels get a line to their reading; the hidden left-side ones sit by their corner of the car.
-// Order FL, FR, RL, RR, as CarData.tyres.
-private val HUBS = listOf(null, Offset(425f, 325f), null, Offset(160f, 215f))
-private val TAGS = listOf(Offset(735f, 60f), Offset(600f, 420f), Offset(60f, 20f), Offset(60f, 370f))
-private val TAG_NAMES = listOf("FRONT L", "FRONT R", "REAR L", "REAR R")
-
-@Composable
-fun CarTurntable(tyres: List<Pair<Double, Int>>?, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val frames = remember { ctx.assets.list("car")!!.sorted().map { n -> ctx.assets.open("car/$n").use { it.readBytes() } } }
-    val n = frames.size
-    val pos = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var touched by remember { mutableStateOf(0) } // bumps on each drag, restarting the return-home timer
-    val i = ((pos.value.roundToInt() % n) + n) % n
-    val img = remember(i) { BitmapFactory.decodeByteArray(frames[i], 0, frames[i].size).asImageBitmap() }
-    val k = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { k.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
-    // After you let go, the car settles back to its home pose so the tyre callouts line up again
-    LaunchedEffect(touched) {
-        if (touched == 0) return@LaunchedEffect
-        delay(3000)
-        pos.animateTo(Math.round(pos.value / n) * n.toFloat(), tween(1400, easing = FastOutSlowInEasing))
-    }
-    val home = i == 0 && !pos.isRunning
-    val tags by animateFloatAsState(if (home && tyres != null) 1f else 0f, tween(if (home) 900 else 200, delayMillis = if (home) 400 else 0), label = "tags")
-    val tm = rememberTextMeasurer()
-    Box(modifier
-        .graphicsLayer { alpha = k.value; translationX = (1 - k.value) * 40.dp.toPx() }
-        .pointerInput(Unit) {
-            val pxPerFrame = 6.dp.toPx() // a full-width drag turns the car about half way round
-            val vt = VelocityTracker()
-            detectHorizontalDragGestures(
-                onDragStart = { vt.resetTracking(); scope.launch { pos.stop() } },
-                onDragEnd = { val v = vt.calculateVelocity().x; touched++; scope.launch { pos.animateDecay(-v / pxPerFrame, exponentialDecay(frictionMultiplier = 3f)) } },
-            ) { ch, dx -> vt.addPosition(ch.uptimeMillis, ch.position); scope.launch { pos.snapTo(pos.value - dx / pxPerFrame) } }
-        }) {
-        Image(img, "Kona, drag to turn", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        if (tyres != null && tags > 0f) Canvas(Modifier.fillMaxSize()) {
-            val sc = minOf(size.width / 800f, size.height / 477f)
-            val ox = (size.width - 800f * sc) / 2; val oy = (size.height - 477f * sc) / 2
-            fun at(p: Offset) = Offset(ox + p.x * sc, oy + p.y * sc)
-            tyres.forEachIndexed { t, (psi, _) ->
-                val tag = at(TAGS[t])
-                val low = psi < 30
-                val col = if (low) Amber else Ink
-                HUBS[t]?.let { at(it) }?.let { hub -> // the line draws out from the wheel
-                    drawLine(col.copy(alpha = .6f), hub, hub + (tag - hub) * tags, 1.dp.toPx())
-                    drawCircle(col, 3.dp.toPx(), hub)
-                }
-                val a = ((tags - .6f) / .4f).coerceIn(0f, 1f)
-                if (a > 0f) {
-                    val big = tm.measure(Units.pf(psi), androidx.compose.ui.text.TextStyle(color = col.copy(alpha = a), fontSize = 20.sp, fontWeight = FontWeight.Light))
-                    val unit = tm.measure(" ${Units.pU}", androidx.compose.ui.text.TextStyle(color = Dim.copy(alpha = a), fontSize = 11.sp))
-                    val name = tm.measure(TAG_NAMES[t], androidx.compose.ui.text.TextStyle(color = Dim.copy(alpha = a), fontSize = 9.sp, letterSpacing = 1.sp))
-                    val w = big.size.width + unit.size.width
-                    val x = (tag.x - w / 2).coerceIn(0f, size.width - w)
-                    val y = (tag.y + 4.dp.toPx()).coerceIn(0f, size.height - big.size.height - name.size.height) // just below the line's end
-                    drawText(name, topLeft = Offset(x, y))
-                    drawText(big, topLeft = Offset(x, y + name.size.height))
-                    drawText(unit, topLeft = Offset(x + big.size.width, y + name.size.height + big.size.height - unit.size.height - 2.dp.toPx()))
-                }
-            }
-        }
-    }
-}

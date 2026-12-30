@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +65,8 @@ data class ChargeSession(
 }
 
 @Composable
-fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
+fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Boolean = false,
+                   kw: Double = Double.NaN, battC: Int? = null, onDelete: (ChargeSession) -> Unit = {}, onEdit: (ChargeSession) -> Unit = {}) {
     var editing by remember { mutableStateOf<ChargeSession?>(null) }
     var open by remember { mutableStateOf<ChargeSession?>(null) }
     editing?.let { e -> EditCharge(e, { editing = null }) { onEdit(it); open = it; editing = null } }
@@ -76,11 +79,17 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
         return
     }
     val month = sessions.filter { it.end > System.currentTimeMillis() - 30 * 86_400_000L }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val now = sessions.firstOrNull().takeIf { charging }
+    val list = rememberLazyListState()
+    ScrollsCar(list)
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(8), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(key = "title") { Header("Charging"); Spacer(Modifier.height(if (now != null) 276.dp else 244.dp)) }
+        if (now != null) item(key = "live") { LiveCharge(now, kw, per100, battC) { open = now } }
         item {
-            Header("Charging", if (month.isEmpty()) "Every charge is logged here" else
-                "Last 30 days · ${month.size} ${if (month.size == 1) "charge" else "charges"} · ${month.sumOf { it.kwh }.let { f(it, if (it < 10) 1 else 0) }} kWh" +
-                    month.mapNotNull { it.price }.takeIf { it.isNotEmpty() }?.let { " · ₹${rupees(it.sum())}" }.orEmpty())
+            if (now == null) Lead(sessions.firstOrNull()?.let { "Last charged to ${it.socTo.roundToInt()}%, ${dayLabel(it.end).replaceFirstChar(Char::lowercase)}." } ?: "No charges yet.", if (month.isEmpty()) "Every charge is logged here" else
+                "${month.size} ${if (month.size == 1) "charge" else "charges"} in 30 days, ${month.sumOf { it.kwh }.let { f(it, if (it < 10) 1 else 0) }} kWh" +
+                    month.mapNotNull { it.price }.takeIf { it.isNotEmpty() }?.let { ", ₹${rupees(it.sum())}" }.orEmpty())
+            else Text("Before this", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
         }
         // running cost: only charges with a price entered count
         val paid = sessions.filter { it.price != null }
@@ -90,27 +99,40 @@ fun ChargingScreen(sessions: List<ChargeSession>, per100: Double, charging: Bool
                     Stat("Spent on charging", "₹${rupees(paid.sumOf { it.price!! })}", "", Modifier.weight(1f))
                     Stat("Average", "₹${f(paid.sumOf { it.price!! } / paid.sumOf { it.kwh }.coerceAtLeast(0.1), 1)}", "per kWh", Modifier.weight(1f))
                 }
-                Note("From ${paid.size} of ${sessions.size} ${if (sessions.size == 1) "charge" else "charges"} with a price. Tap a charge to add its price.")
+                Note("From ${paid.size} of ${sessions.size} ${if (sessions.size == 1) "charge" else "charges"} with a cost.")
             }
         }
-        val last = sessions.firstOrNull()
-        if (last == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } }
-        else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) } }
-        if (sessions.size > 1) {
-            item { Text("HISTORY", color = Dim, fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp)) }
-            items(sessions.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it, per100) } }
+        val done = if (now != null) sessions.drop(1) else sessions
+        val last = done.firstOrNull()
+        if (last == null) { if (now == null) item { Panel { Note("Nothing yet. Plug in with the app running, or just charge as usual: the next time the app connects it notices the battery went up and logs the charge.") } } }
+        else item { Box(Modifier.clickable { open = last }) { LastCharge(last, per100) { editing = last } } }
+        val months = byMonth(sessions)
+        if (months.size > 1) item { Panel("Charged each month") {
+            Bars(months.map { it.second }, months.map { it.first }, 96.dp) { ChargeGreen }
+            Note("${f(months.last().second, 0)} kWh this month, ${f(months[months.size - 2].second, 0)} the month before.")
+        } }
+        if (done.size > 1) {
+            item { Text("Earlier", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
+            items(done.drop(1), key = { it.end }) { Box(Modifier.clickable { open = it }) { ChargeRow(it) { editing = it } } }
         }
     }
 }
 
+/** kWh charged in each month since the first charge, the last six, oldest first; a month without a charge is 0. */
+internal fun byMonth(s: List<ChargeSession>, now: Long = System.currentTimeMillis()): List<Pair<String, Double>> {
+    fun key(t: Long) = java.util.Calendar.getInstance().run { timeInMillis = t; get(java.util.Calendar.YEAR) * 12 + get(java.util.Calendar.MONTH) }
+    val first = s.minOfOrNull { key(it.end) } ?: return emptyList(); val sum = s.groupBy { key(it.end) }
+    return (maxOf(first, key(now) - 5)..key(now)).map { k -> java.text.DateFormatSymbols.getInstance().shortMonths[k % 12] to (sum[k]?.sumOf { it.kwh } ?: 0.0) }
+}
+
 @Composable
-private fun LastCharge(s: ChargeSession, per100: Double) = Panel {
+private fun LastCharge(s: ChargeSession, per100: Double, cost: () -> Unit) = Panel {
     Note("Last charge · ${dayLabel(s.end)}")
     Row(verticalAlignment = Alignment.Bottom) {
         Text("+${(s.socTo - s.socFrom).roundToInt()}", color = s.tint, fontSize = 56.sp, fontWeight = FontWeight.Light)
         Text("%", color = Dim, fontSize = 22.sp, modifier = Modifier.padding(bottom = 12.dp))
         Spacer(Modifier.weight(1f))
-        Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}%", color = Ink, fontSize = 18.sp, modifier = Modifier.padding(bottom = 14.dp))
+        Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}%", color = Ink, fontSize = 18.sp, modifier = Modifier.padding(bottom = 16.dp))
     }
     SocBar(s.socFrom, s.socTo, s.tint)
     Row(Modifier.padding(top = 8.dp)) {
@@ -118,7 +140,10 @@ private fun LastCharge(s: ChargeSession, per100: Double) = Panel {
         Stat("Range added", s.rangeKm(per100).takeIf { !it.isNaN() }?.let { "${Units.d(it).roundToInt()}" } ?: "–", Units.dU, Modifier.weight(1f))
         Stat(if (s.dc) "Peak" else "Speed", s.peakKw?.let { f(it, 1) } ?: "–", "kW", Modifier.weight(1f))
     }
-    s.price?.let { p -> Note("Paid ₹${p.roundToInt()}" + if (s.kwh > 0) " · ₹${f(p / s.kwh, 1)} per kWh" else "") }
+    CostChip(s, cost)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rd = remember(s.start, s.end) { ChargeLog.readings(ctx, s) }
+    if (rd.size >= 2) ChargeCurve(rd.map { it.soc }, rd.map { it.kw }, rd.map { it.tMin }, rd.map { it.tMax }, s.tint, 240.dp)
     Note(if (s.live) "${kindLabel(s)} · ${hm(s.start)} – ${hm(s.end)} (${durFmt((s.end - s.start) / 60000.0)})"
          else "${kindLabel(s)} · sometime between ${hm(s.start)} and ${hm(s.end)}. The phone wasn't connected, so this is worked out from the battery level.")
 }
@@ -135,19 +160,31 @@ private fun SocBar(from: Double, to: Double, tint: Color = Ink) = Canvas(Modifie
 }
 
 @Composable
-private fun ChargeRow(s: ChargeSession, per100: Double) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardC).padding(16.dp),
+private fun ChargeRow(s: ChargeSession, cost: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardC).padding(16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     PlugGlyph(s.dc, s.tint, Modifier.size(28.dp))
-    Spacer(Modifier.width(14.dp))
+    Spacer(Modifier.width(16.dp))
     Column(Modifier.weight(1f)) {
         Text("${shortDay(s.end)} · ${kindLabel(s)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         Text("${s.socFrom.roundToInt()} → ${s.socTo.roundToInt()}% · ${f(s.kwh, 1)} kWh" + if (s.live) "" else " · estimated", color = Dim, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp)); SocBar(s.socFrom, s.socTo, s.tint)
+        Spacer(Modifier.height(8.dp)); SocBar(s.socFrom, s.socTo, s.tint)
     }
-    Spacer(Modifier.width(14.dp))
-    Text(s.price?.let { "₹${it.roundToInt()}" } ?: s.rangeKm(per100).takeIf { !it.isNaN() }?.let { "+${Units.d(it).roundToInt()} ${Units.dU}" } ?: "", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Light)
+    Spacer(Modifier.width(16.dp))
+    CostChip(s, cost)
+}
+
+/** What a charge cost, or the button to say so; either way a tap opens the entry. */
+@Composable
+internal fun CostChip(s: ChargeSession, onClick: () -> Unit) = Column(
+    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp)).background(if (s.price == null) s.tint.copy(alpha = .2f) else Color.White.copy(alpha = .08f))
+        .clickable(onClickLabel = "Enter the cost", role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.Center) {
+    if (s.price == null) Text("Add cost", color = s.tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    else {
+        Text("₹${rupees(s.price)}", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (s.kwh > 0) Text("₹${f(s.price / s.kwh)} a unit", color = Soft, fontSize = 12.sp)
+    }
 }
 
 /** Plug outline for AC, a bolt for DC. */
@@ -166,8 +203,8 @@ private fun PlugGlyph(dc: Boolean, tint: Color, modifier: Modifier) = Canvas(mod
 private fun shortDay(t: Long) = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(t))
 
 /** Charging colours: green for AC, blue for DC fast charging. */
-val ChargeGreen = Color(0xFF3DDC84)
-val ChargeBlue = Color(0xFF4C9BFF)
+val ChargeGreen = Green
+val ChargeBlue = Color(0xFF38BDFF)
 
 /**
  * Charge history, newest last in filesDir/charges.csv: start,end,socFrom,socTo,kwh,peakKw,live.
@@ -297,12 +334,12 @@ object ChargeLog {
 
 }
 
-/** Price paid and where, for a charge at a public charger. */
+/** What a charge cost, by the charger's price per unit (kWh) or the total on the bill, and where. */
 @Composable
-private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSession) -> Unit) {
+internal fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSession) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var perKwh by remember { mutableStateOf(false) } // enter the charger's rate instead of the total
-    var price by remember { mutableStateOf(s.price?.let { f(it, 0) } ?: "") }
+    var perKwh by remember { mutableStateOf(s.kwh > 0) } // the charger's rate, else the total
+    var price by remember { mutableStateOf(s.price?.let { if (perKwh) f(it / s.kwh, 2) else f(it, 0) } ?: "") }
     var place by remember { mutableStateOf(s.place ?: "") }
     val total = price.toDoubleOrNull()?.let { if (perKwh) it * s.kwh else it }
     AlertDialog(
@@ -311,18 +348,18 @@ private fun EditCharge(s: ChargeSession, dismiss: () -> Unit, save: (ChargeSessi
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(false to "Total paid", true to "Price per kWh").forEach { (k, label) ->
-                        androidx.compose.material3.FilterChip(perKwh == k, { if (perKwh != k) { perKwh = k; price = "" } }, { Text(label) })
+                    listOf(true to "Per unit", false to "Total paid").forEach { (k, label) ->
+                        androidx.compose.material3.FilterChip(perKwh == k, { if (perKwh != k) { price = total?.let { f(if (k) it / s.kwh.coerceAtLeast(.1) else it, if (k) 2 else 0) } ?: ""; perKwh = k } }, { Text(label) })
                     }
                 }
-                OutlinedTextField(price, { price = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text(if (perKwh) "₹ per kWh" else "Price paid") },
+                OutlinedTextField(price, { price = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text(if (perKwh) "Price per unit (kWh)" else "Total paid") },
                     prefix = { Text("₹ ") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                if (perKwh && total != null) Text("= ₹${total.roundToInt()} for ${f(s.kwh, 1)} kWh", color = Dim, fontSize = 13.sp)
-                if (!s.dc) TextButton({ perKwh = true; price = f(Prefs.tariff(ctx), 1) }) { Text("Home rate · ₹${f(Prefs.tariff(ctx), 1)} per kWh", color = Ink) }
+                if (perKwh && total != null) Text("₹${rupees(total)} for the ${f(s.kwh, 1)} units that reached the battery. The charger bills a little more, so type the total if you have the bill.", color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
+                if (!s.dc) TextButton({ perKwh = true; price = f(Prefs.tariff(ctx), 1) }) { Text("Use home rate, ₹${f(Prefs.tariff(ctx), 1)} a unit", color = Ink) }
                 OutlinedTextField(place, { place = it.take(40) }, label = { Text("Where (optional)") }, singleLine = true)
             }
         },
-        confirmButton = { TextButton({ save(s.copy(price = total, place = place.trim().ifEmpty { null })) }) { Text("Save", color = Ink) } },
+        confirmButton = { TextButton(enabled = price.isBlank() || total != null, onClick = { save(s.copy(price = total, place = place.trim().ifEmpty { null })) }) { Text("Save", color = Ink) } },
         dismissButton = { TextButton(dismiss) { Text("Cancel", color = Dim) } },
     )
 }
@@ -347,13 +384,14 @@ internal fun ChargeDetail(s: ChargeSession, per100: Double, liveNow: Boolean, ba
         val pts = listOf(s.start) + rd.map { it.t } + listOf(s.end)
         if (rd.isEmpty()) emptyList() else pts.zipWithNext().filter { (a, b) -> b - a > 180_000 }
     }
-    Screen {
+    CoversStage()
+    Screen(cover = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹ Charging", color = Ink, fontSize = 16.sp) }
             Spacer(Modifier.weight(1f))
             if (!liveNow) {
                 TextButton(onClick = { if (sure) delete() else sure = true }) { Text(if (sure) "Tap again to delete" else "Delete", color = if (sure) Red else Dim, fontSize = 16.sp) }
-                if (!sure) TextButton(onClick = edit) { Text(if (s.price == null) "Add price" else "Edit price", color = Ink, fontSize = 16.sp) }
+                if (!sure) TextButton(onClick = edit) { Text(if (s.price == null) "Add cost" else "Edit cost", color = Ink, fontSize = 16.sp) }
             }
         }
         Header("${dayLabel(s.end)} · ${kindLabel(s)}",
@@ -405,11 +443,11 @@ fun rupees(v: Double): String = java.text.NumberFormat.getIntegerInstance(java.u
 
 @Composable
 private fun Tile(label: String, value: String, unit: String, modifier: Modifier, color: Color = Ink) = Column(
-    modifier.clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 14.dp),
+    modifier.clip(RoundedCornerShape(16.dp)).background(CardC).padding(horizontal = 16.dp, vertical = 16.dp),
 ) {
-    Text(label.uppercase(), color = Dim, fontSize = 11.sp, letterSpacing = 1.5.sp)
+    Text(label, color = Dim, fontSize = 13.sp)
     Row(verticalAlignment = Alignment.Bottom) {
         Text(value, color = color, fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1)
-        if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))
+        if (unit.isNotEmpty()) Text(" $unit", color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
     }
 }

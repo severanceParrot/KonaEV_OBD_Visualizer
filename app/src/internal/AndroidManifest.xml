@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Internal testing only: swaps the template car screen for the drawn one. Play reviews open testing and production, and
+     rejects a drawn, moving screen there, so this must never leave the internal testing track. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <application>
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="2" tools:replace="android:value" />
+        <service android:name=".KonaCarService" tools:node="remove" />
+        <service android:name=".DrawnCarService" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
