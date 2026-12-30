@@ -325,7 +325,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
     /** The other looks of this page; they fill the screen, so a page change fades them as one. */
     private fun theme(c: Canvas, d: CarFacts, a: Float) {
         if (a < 1) c.saveLayerAlpha(0f, 0f, w, foot, (255 * a).roundToInt())
-        themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark), step, restart); if (a < 1) c.restore()
+        themes.draw(c, w, h, look, Themes.Now(d.linked, power, Units.spd(speed.toDouble()).toFloat(), top, back, d.soc, d.range?.let { "${Units.d(it).roundToInt()} ${Units.dU}" }, d.trip?.let { Units.d(it.km) } ?: 0.0, dark, d.battC?.second), step, restart); if (a < 1) c.restore()
     }
 
     /**

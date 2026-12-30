@@ -321,7 +321,7 @@ object Prefs {
     fun aaPage(c: Context) = p(c).getInt("aaPage", 0)
     fun setAaPage(c: Context, v: Int) = p(c).edit().putInt("aaPage", v).apply()
     /** The looks of the drawn car screen's Power and speed page (internal build only), and which one is on; the first is what you get until you pick. Pictures: assets kona/look0.webp… */
-    val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono")
+    val LOOKS = listOf("Standard", "Cockpit", "Classic", "Arcade", "Lounge", "Core", "Track", "Chrono", "Roadster", "Five dials", "Hexagon", "Twin arcs")
     fun look(c: Context) = p(c).getInt("theme", 0)
     fun setLook(c: Context, v: Int) = p(c).edit().putInt("theme", v).apply()
     /** The drawn car screen's pages by number (6 is Charging, which comes up by itself), and the ones shown, in order; never none. Pictures: assets kona/screen0.webp… */

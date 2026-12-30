@@ -44,10 +44,11 @@ class DrawnTest {
     @Test fun film() { val out = System.getenv("KONA_FILM") ?: return; val b = Bitmap.createBitmap(1054, 630, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         val ff = ProcessBuilder("ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1054x630", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "15", "-pix_fmt", "yuv420p", out).redirectErrorStream(true).redirectOutput(File("$out.log")).start()
         val buf = java.nio.ByteBuffer.allocate(b.byteCount)
-        fun run(secs: Float, dark: Boolean, page: Int, d: (Int) -> CarFacts, taps: List<Float> = emptyList(), v0: Double = 0.0, kw: (Float) -> Double) { val art = CarArt(ctx.assets, wait = true); var v = v0; var n = 0; var km = 18.4
+        fun run(secs: Float, dark: Boolean, page: Int, d: (Int) -> CarFacts, taps: List<Float> = emptyList(), v0: Double = 0.0, look: String = Prefs.LOOKS[0], kw: (Float) -> Double) { val art = CarArt(ctx.assets, wait = true); var v = v0; var n = 0; var km = 18.4
             for (i in 0 until (secs * 30).toInt()) { val t = i / 30f; val p = kw(t); v = (v + (p - .0011 * v * v - 1.2 * (if (v > 1) 1 else 0)) / 30 / maxOf(4.0, v / 3.6 * 1.75) * 3.6 * .95).coerceIn(0.0, 130.0); km += v / 108000; if (n < taps.size && t > taps[n]) { art.tap(); n++ }
-                art.draw(c, Rect(0, 0, 1054, 505), t + 1, page, page, 9f, 1, 6, d((v * 62.5).toInt()), dark, now = d(0).let { if (page == CarArt.CHARGE) it.kw to 0.0 else p to v }); b.copyPixelsToBuffer(buf.apply { rewind() }); ff.outputStream.write(buf.array()) } }
+                art.draw(c, Rect(0, 0, 1054, 505), t + 1, page, page, 9f, 1, 6, d((v * 62.5).toInt()), dark, now = d(0).let { if (page == CarArt.CHARGE) it.kw to 0.0 else p to v }, look = look); b.copyPixelsToBuffer(buf.apply { rewind() }); ff.outputStream.write(buf.array()) } }
         fun pedal(t: Float) = when { t < 7 -> 0.4; t < 12 -> 72 * sin((t - 7) / 5 * 3.1416) + 6; t < 14 -> 11.0; t < 17 -> -48 * sin((t - 14) / 3 * 3.1416); else -> 26 + 34 * sin((t - 17) * 1.1) }
+        System.getenv("KONA_LOOKS")?.let { names -> for (l in names.split(",")) for (dark in listOf(false, true)) run(if (dark) 7f else 13f, dark, CarArt.COCKPIT, { drive }, v0 = if (dark) 70.0 else 0.0, look = l) { t -> if (dark) 20 + 38 * sin(t * 1.2) else pedal(t + 4.5f) }; ff.outputStream.close(); assertEquals(0, ff.waitFor()); return }
         run(24f, true, CarArt.DRIVE, ::scene, listOf(18f)) { pedal(it) }
         run(16f, false, CarArt.DRIVE, ::scene, listOf(5f, 7.6f, 11f), 60.0) { 20 + 38 * sin(it * 1.2) }
         val ac = charging(false); val dc = charging(true); run(6f, false, CarArt.CHARGE, { ac }) { 0.0 }; run(6f, true, CarArt.CHARGE, { dc }) { 0.0 }
