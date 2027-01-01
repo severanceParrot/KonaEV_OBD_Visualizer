@@ -169,7 +169,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                     CompositionLocalProvider(LocalTint provides (target as Page).tint) {
                         when (target) {
                             Page.HOME -> HomeScreen(live, car, savedAt, { open = it }, ::go)
-                            Page.TRIPS -> TripsScreen(live) { open = it }
+                            Page.TRIPS -> TripsScreen(live, car) { open = it }
                             Page.DRIVE -> DriveScreen(live, car, past)
                             Page.CHARGE -> { var edits by remember { mutableIntStateOf(0) }
                                 val sessions = remember(live.charge == null, edits) { ChargeLog.list(ctx) }

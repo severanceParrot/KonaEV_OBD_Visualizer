@@ -162,7 +162,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     val trips = remember(s.recording) { TripStore.list(ctx) }
     val log = remember { Logbook.list(ctx) }
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
-    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx)); val facts = if (Goals.now(ctx) == null) null else rememberFacts(s.recording)
+    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx))
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Without precise location the trip only misses its route; without Bluetooth nothing works, and Settings says so
         if (it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx) else go(Page.SETUP)
@@ -207,7 +207,6 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
             notes.forEach { (t, sub, to) -> AlertCard(t, sub, setup = to == Page.SETUP) { go(to) } } } }
 
         OpenDoors(snap)
-        if (savedAt != 0L || s.running) Destination(snap, facts)
 
         val far = trips.filter { it.km >= 1 }
         if (range != null && far.size >= 3) { val median = far.map { it.km }.sorted()[far.size / 2]; val longest = far.maxOf { it.km }; val most = maxOf(range, longest)

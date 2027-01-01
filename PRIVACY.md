@@ -14,9 +14,10 @@ Voltbook (called Kona Trips before 0.60, Play package `dev.akki.konacluster`) is
 
 All of this stays on your phone. The app has no accounts, no ads, no analytics and no server of its own. It does not sell or share your data.
 
-The app does contact four outside services to work:
+The app does contact five outside services to work:
 - **Map tiles** for trip maps are downloaded from OpenStreetMap tile servers. Like any web request, this tells the tile server which map area is being shown.
 - **Place names** for trips (like "Indiranagar") come from Android's built-in Geocoder, which sends the trip's start and end points to Google's location service. What you type under "Where to?" goes to the same service to find the place.
+- **Suggestions while you type a destination** come from Photon (photon.komoot.io), run by komoot. It receives what you have typed and roughly where you are (to about 10 km).
 - **Roads**, only when you enter a destination: your position and the destination go to the OpenStreetMap route service run by FOSSGIS (routing.openstreetmap.de), again if you leave the route.
 - **Heights along that road** come from Open-Meteo (api.open-meteo.com), which receives points along the route.
 

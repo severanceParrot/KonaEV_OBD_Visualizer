@@ -92,7 +92,7 @@ fun hm(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(
 
 /** This week against the last, what moves your range, the speeds your car likes, and every drive. */
 @Composable
-fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
+fun TripsScreen(live: LiveState, car: CarData = CarStore.load(LocalContext.current), startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
     val ctx = LocalContext.current
     val trips = remember(live.recording) { TripStore.list(ctx) }
     val usual = remember(trips) { allPer100(trips) }
@@ -137,6 +137,7 @@ fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (
                 Cols(w.map { x -> Col(x.name, x.now.sortedBy { it.start }.map { it.km to loadOf(it.per100, usual).color }, ghost = x.before.takeIf { it > 0 }, onClick = x.now.maxByOrNull { it.km }?.let { { open(it) } }) }, 150.dp, "Kilometres each day")
                 Key("Light" to Green, "Usual" to pal.usual, "Heavy" to Amber); Text("Each block is a drive. Dashed is the same day a week earlier.", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) } }
         }) {
+        Destination(Snap(car, live, trips, null, goal = Goals.now(ctx)), if (Goals.now(ctx) == null) null else rememberFacts(live.recording))
         if (trips.isEmpty()) return@HeroPage
         val stats = rememberStats(trips)?.filter { it.first.km >= 1 && !it.first.per100.isNaN() }
         if (stats == null) Sec { Note("Reading your drives…") } else {

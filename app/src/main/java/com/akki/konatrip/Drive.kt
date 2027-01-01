@@ -71,7 +71,7 @@ fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = 
         }
     }) {
         OpenDoors(snap)
-        Destination(snap, null)
+        if (snap.goal != null) Destination(snap, null) // a new one is entered on Trips
         if (t != null && !usual.isNaN()) { // the log is read again every 200 m
             val line by produceState<List<Pair<Double, Double>>>(emptyList(), (t.km * 5).toInt()) { value = withContext(Dispatchers.IO) { settling(TripStore.samples(ctx, t.id)) } }
             line.lastOrNull()?.let { (_, now) -> Sec(when (loadOf(now, usual)) { Load.LIGHT -> "Lighter than your usual"; Load.USUAL -> "Right at your usual"; else -> if (t.km < 5) "Settling to your usual" else "Heavier than your usual" }, "${Units.eU} so far" + if (t.km < 5) ". The first kilometres usually cost more." else ".") {

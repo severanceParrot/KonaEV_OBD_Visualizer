@@ -17,8 +17,8 @@ android {
         applicationId = "com.akki.konatrip"
         minSdk = 31
         targetSdk = 36
-        versionCode = 96
-        versionName = "0.60"
+        versionCode = 97
+        versionName = "0.61"
         manifestPlaceholders["label"] = (project.findProperty("appLabel") as String?) ?: "Voltbook"
         ndk { abiFilters += "arm64-v8a" } // all recent Android phones; keeps the APK small
     }

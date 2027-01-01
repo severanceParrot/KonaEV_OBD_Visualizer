@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -110,7 +111,7 @@ fun Modifier.press(label: String? = null, role: Role? = Role.Button, onClick: ()
 fun HeroPage(page: Page, name: String, sub: String, title: String, say: String? = null, back: (() -> Unit)? = null, onName: (() -> Unit)? = null, top: @Composable () -> Unit = {}, hero: @Composable ColumnScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState(); val bars = WindowInsets.systemBars.asPaddingValues()
     if (back == null) ScrollsCar(scroll)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight)) {
             Column((if (back != null) Modifier.background(pal.hero) else Modifier).fillMaxWidth().padding(top = bars.calculateTopPadding() + 8.dp)) {
                 Row(Modifier.fillMaxWidth().height(56.dp).padding(start = if (back == null) 20.dp else 4.dp, end = if (back == null) 76.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
