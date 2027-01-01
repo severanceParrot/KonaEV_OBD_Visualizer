@@ -41,47 +41,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-/**
- * The charge happening now, all from the car's own readings, under the see-through Kona on the [Stage]: battery %, power, time to 80 % and full, and the level to be told at. Shown only while [TripService] sees one.
- */
+/** The level to be told at, as a handle on the battery. */
 @Composable
-fun LiveCharge(s: ChargeSession, kw: Double, per100: Double, battC: Int?, details: () -> Unit) = Column {
-    val ctx = LocalContext.current
-    val soc = s.socTo
-    var alert by remember { mutableIntStateOf(Prefs.chargeAlert(ctx)) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text("${soc.roundToInt()}", color = Ink, fontSize = 84.sp, lineHeight = 84.sp, letterSpacing = (-3).sp)
-        Text("%", color = Soft, fontSize = 28.sp, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
-        Spacer(Modifier.weight(1f))
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 8.dp)) {
-            Text("${if (kw > 0) f(kw) else "–"} kW", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Medium)
-            if (kw > 0 && per100 > 0) Text("${Units.d(kw / per100 * 100).roundToInt()} ${Units.dU} of range an hour", color = Soft, fontSize = 14.sp)
-        }
+internal fun AlertLevel(s: ChargeSession, kw: Double) {
+    val ctx = LocalContext.current; var alert by remember { mutableIntStateOf(Prefs.chargeAlert(ctx)) }
+    val m = if (kw > 0) Insights.minutesToCharge(s.socTo, kw, s.dc, alert.toDouble()) else null
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (s.socTo >= alert) "Past your $alert% alert" else "Tells you at $alert%" + (m?.let { ", about ${hm(System.currentTimeMillis() + it * 60_000L)}" } ?: ""), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("Drag it", color = Dim, fontSize = 14.sp)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(80.0, 100.0).forEach { goal ->
-            val m = if (kw > 0) Insights.minutesToCharge(soc, kw, s.dc, goal) else null
-            Panel(modifier = Modifier.weight(1f)) {
-                Column {
-                    Text(if (soc >= goal) "Reached" else m?.let { durFmt(it.toDouble()) } ?: "–", color = Ink, fontSize = 23.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                    Text((if (goal == 80.0) "to 80%" else "to full") + (m?.let { ", at ${hm(System.currentTimeMillis() + it * 60_000L)}" } ?: ""), color = Soft, fontSize = 14.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(16.dp))
-    ChargeBar(soc, alert, s.tint) { alert = it; Prefs.setChargeAlert(ctx, it) }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        val m = if (kw > 0) Insights.minutesToCharge(soc, kw, s.dc, alert.toDouble()) else null
-        Text(if (soc >= alert) "Past your $alert% alert" else "Alert at $alert%" + (m?.let { ", ${hm(System.currentTimeMillis() + it * 60_000L)}" } ?: ""), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.weight(1f))
-        Text("Drag to change", color = Dim, fontSize = 14.sp)
-    }
-    Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp).clickable(onClickLabel = "Charge details", onClick = details)) {
-        Stat("Added", f(s.kwh), "kWh", Modifier.weight(1f))
-        Stat("Cost at home rate", if (s.dc) "–" else "₹${rupees(s.kwh * Prefs.tariff(ctx) * 1.1)}", "", Modifier.weight(1.2f))
-        Stat("Battery", battC?.let { Units.deg(it.toDouble()) } ?: "–", "", Modifier.weight(.8f))
-    }
+    ChargeBar(s.socTo, alert, s.tint) { alert = it; Prefs.setChargeAlert(ctx, it) }
 }
 
 /** Rotates hue by 45° (the frames are rendered green), for the blue of fast charging. */
@@ -120,6 +89,6 @@ private fun ChargeBar(soc: Double, alert: Int, tint: Color, onAlert: (Int) -> Un
             drawRect(tint, size = Size(x, size.height))
         }
         val hw = 6.dp.toPx()
-        drawRoundRect(Color.White, Offset((goal - hw / 2).coerceIn(0f, size.width - hw), 7.dp.toPx()), Size(hw, size.height - 14.dp.toPx()), CornerRadius(hw / 2))
+        drawRoundRect(Ink, Offset((goal - hw / 2).coerceIn(0f, size.width - hw), 7.dp.toPx()), Size(hw, size.height - 14.dp.toPx()), CornerRadius(hw / 2))
     }
 }

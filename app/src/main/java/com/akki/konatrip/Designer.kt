@@ -212,7 +212,7 @@ private fun AddWidgets(ids: List<String>, snap: Snap, close: () -> Unit, toggle:
                 items(here, { it.id }, { GridItemSpan(if (it.big || it == lone) 2 else 1) }) { w -> val on = ids.any { Dash.id(it) == w.id }
                     Box(Modifier.clip(RoundedCornerShape(24.dp)).then(if (on) Modifier.border(2.dp, Blue, RoundedCornerShape(24.dp)) else Modifier).toggleable(on, role = Role.Checkbox) { toggle(w.id) }.testTag("add:${w.id}")) {
                         WidgetCell(w, snap, w.big || w == lone, true, Modifier.fillMaxWidth())
-                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(RoundedCornerShape(50)).background(if (on) Blue else Color.White.copy(alpha = .14f)), contentAlignment = Alignment.Center) { Ico(if (on) Icons24.CHECK else Icons24.PLUS, if (on) Bg else Ink, 14.dp) }
+                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(RoundedCornerShape(50)).background(if (on) Blue else Ink.copy(alpha = .14f)), contentAlignment = Alignment.Center) { Ico(if (on) Icons24.CHECK else Icons24.PLUS, if (on) Bg else Ink, 14.dp) }
                     } }
             }
         }

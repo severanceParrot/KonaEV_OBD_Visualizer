@@ -37,7 +37,7 @@ class ScreensTest {
     }
 
     private fun shot(name: String, ui: @Composable () -> Unit) = captureRoboImage("build/outputs/roborazzi/$name.png") {
-        KonaTheme { ui() }
+        KonaTheme { androidx.compose.runtime.CompositionLocalProvider(LocalStill provides true) { ui() } }
     }
 
     /** A page as the app shows it: over its light and the car, standing where the camera ends up. */
@@ -49,7 +49,7 @@ class ScreensTest {
         }
     }
 
-    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-night-xxhdpi")
     fun home() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         CarStore.save(ctx, car.copy(socDisplay = 40.0)); CarStore.save(ctx, car.copy(socDisplay = 90.0)) // a charge
@@ -62,7 +62,7 @@ class ScreensTest {
     }
 
     /** First start: nothing chosen, nothing read. */
-    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-night-xxhdpi")
     fun homeEmpty() = page("home_empty", Page.HOME) { HomeScreen(LiveState(), CarData(), 0L) {} }
 
     private val now = System.currentTimeMillis()
@@ -72,22 +72,25 @@ class ScreensTest {
     fun homeCharging() { val c = car.copy(current = -20.5, socDisplay = 62.4)
         page("home_charging", Page.HOME, plugged = true) { HomeScreen(LiveState(running = true, car = c, charge = charge), c, now) {} } }
 
-    @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-night-xxhdpi")
     fun drive() { val ctx = withTrip()
         page("drive", Page.DRIVE) { DriveScreen(LiveState(running = true, recording = true, car = car, trip = TripStore.list(ctx).first(), kmh = 54.0), car, (0..290).map { k -> System.currentTimeMillis() - (290 - k) * 1000L to LiveState(car = car.copy(current = 60 * sin(k / 20.0)), kmh = 54.0) }) } }
 
-    @Test @Config(sdk = [34], qualifiers = "w384dp-h2700dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h6200dp-night-xxhdpi")
     fun battery() { maintenanceData(); page("battery", Page.HEALTH) { HealthScreen(LiveState(), car, System.currentTimeMillis() - 7_200_000) } }
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h1100dp-xxhdpi")
     fun cars() = page("cars", Page.CARS) { CarsScreen() }
 
     /** What a Tiago sends, on the pages that change for it. */
-    @Test @Config(sdk = [34], qualifiers = "w384dp-h2000dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h4600dp-night-xxhdpi")
     fun tiago() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>(); Cars.choose(ctx, CarModel.TIAGO24)
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>(); Cars.choose(ctx, CarModel.TIAGO24); Cars.prefs(ctx, "car").edit().putLong("paired", 1).commit()
         try {
             val t = CarData(socBms = 74.5, socDisplay = 74.5, soh = 97.0, voltage = 329.0, current = 24.0, battMinC = 29, battMaxC = 31, inletC = 28, cellMinV = 3.281, cellMaxV = 3.292, cellMinNo = 41, cellMaxNo = 7, odoKm = 18234)
+            (0 until 12).forEach { k -> val id = now - (12 - k) * 2 * 86_400_000L - 3_600_000; val top = if (k % 2 == 0) 88.0 else 45.0 // two drives to a charge, the lower half emptying fast
+                TripWriter(ctx, id).apply { (0..1500).forEach { i -> val soc = top - i * (if (top > 50) .028 else if (i < 200) .02 else .026); val kw = 7 + 6 * sin(i / 40.0)
+                    add(Sample(id + i * 1000L, 12.97 + i * (if (soc < 40) .00002 else .00008), 77.59, 900.0, if (soc < 40) 12.0 else 36.0, soc, kw, 29.0, Double.NaN, Double.NaN, 31.0, volt = 320 - kw, amp = kw * 1000 / 320, cellMin = if (soc < 40) 3.10 else 3.27, cellMax = 3.28, socBms = soc)) }; finish() } }
             CarStore.save(ctx, t)
             page("tiago_cars", Page.CARS) { CarsScreen() }
             page("tiago_home", Page.HOME) { HomeScreen(LiveState(), t, now, go = {}) }
@@ -100,19 +103,19 @@ class ScreensTest {
     @Test fun stageMoves() {
         val s = Stage(false)
         fun run(max: Int = 600): Int { var n = 0; while (n < max && s.step(1 / 60f)) n++; return n }
-        run(); assertEquals("turn00", s.frame)
-        s.page = Page.TYRES; run(20); s.page = Page.HOME; run(); assertEquals("turn00", s.frame)
-        s.page = Page.CARE; assert(run() < 180); assertEquals("service30", s.frame); assertEquals(Page.CARE.top, s.y)
-        s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")) // not plugged in: the battery, no cable
+        run(); assertEquals("turn08", s.frame)
+        s.page = Page.TYRES; run(20); s.page = Page.HOME; run(); assertEquals("turn08", s.frame)
+        s.slots[Page.CHARGE] = 150f; s.page = Page.CARE; assert(run() < 180); assertEquals(1f, s.gone)
+        s.page = Page.CHARGE; run(120); assert(s.frame.startsWith("bl")); assertEquals(150f, s.y, 1f) // not plugged in: the battery, no cable
         s.plugged = true; run(240); assert(s.frame.startsWith("cl"))
-        s.page = Page.HOME; run(); assertEquals("plug00", s.frame)
+        s.page = Page.HOME; run(); assertEquals("plug08", s.frame)
         assertEquals(0f, s.gone)
         s.plugged = false; s.page = Page.DRIVE; run(); assertEquals(1f, s.gone) // the readings have the page while driving
         s.page = Page.TRIPS; run(); assertEquals(1f, s.gone)
     }
 
-    @Test fun trips() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h3000dp-xxhdpi") fun trips() {
+        maintenanceData(); val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         listOf(0L, 86_400_000L, 2 * 86_400_000L).forEachIndexed { k, day ->
             val id = System.currentTimeMillis() - 3_600_000 - day
             val w = TripWriter(ctx, id)
@@ -136,7 +139,7 @@ class ScreensTest {
 
     @Test fun setup() = page("setup", Page.SETUP) { SetupScreen() }
 
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h2100dp-xxhdpi")
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h2600dp-xxhdpi")
     fun charging() {
         val now = System.currentTimeMillis(); val h = 3_600_000L; val d = 24 * h
         val s = listOf(
@@ -223,6 +226,19 @@ class ScreensTest {
 
     @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-xxhdpi")
     fun app() { maintenanceData(); TABS.forEach { shot("app_${it.name.lowercase()}") { App(it, still = true) } }; shot("app_settings") { App(Page.SETUP, still = true) }; shot("app_tyres") { App(Page.TYRES, still = true) }; shot("app_care") { App(Page.CARE, still = true) } }
+
+    /** The app with its motion running, a few seconds after a finger opens each tab: everything has arrived and nothing crashed. */
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+    @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-night-xxhdpi")
+    fun appMoving() { maintenanceData(); org.robolectric.Shadows.shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        CarStore.save(ApplicationProvider.getApplicationContext(), car)
+        androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { sc -> org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(33))
+            fun idle(n: Int) = repeat(n) { org.robolectric.shadows.ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
+            sc.onActivity { a -> a.setContent { KonaTheme { App() } } }; idle(10)
+            TABS.forEachIndexed { i, p -> sc.onActivity { a -> val v = a.window.decorView; val x = v.width * (i + .5f) / 4; val y = v.height - 90f; val t = android.os.SystemClock.uptimeMillis() // a finger on the tab
+                    listOf(0, 1).forEach { act -> v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + act * 40, act, x, y, 0)) } }
+                // a page is only laid out here when its picture is taken
+                repeat(4) { idle(12); com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/moving_${p.name.lowercase()}.png") } } } }
 
     private fun withTrip(): android.content.Context {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()

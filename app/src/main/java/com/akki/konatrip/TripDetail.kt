@@ -1,5 +1,11 @@
 package com.akki.konatrip
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -158,50 +164,59 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
         playing = false
     }
 
+    // on opening, the drive runs past once by itself; any touch takes over
+    val still = LocalStill.current; var intro by remember(t.id) { mutableStateOf(tab == 0) }
+    LaunchedEffect(t.id) { if (!intro || s.size < 2) return@LaunchedEffect
+        if (still) pos = ts.posAt(.55f) else { val from = withFrameMillis { it } + 450; while (intro) { val k = ((withFrameMillis { it } - from) / 2200f).coerceIn(0f, 1f); if (intro) pos = ts.posAt(.62f * (1 - (1 - k) * (1 - k))); if (k >= 1f) break } }
+        intro = false }
     val i = if (s.isEmpty()) 0 else ((s.size - 1) * pos).roundToInt()
     val cur = s.getOrNull(i)
     val gpsAt = remember(i, s) { (i downTo 0).firstOrNull { !s[it].lat.isNaN() }?.let { s[it] } }
     val c = if (playing || pos > 0f) ts.cursor(i) else null
 
-    Screen(cover = true) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹ Trips", color = Ink, fontSize = 16.sp) }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { export = true }) { Text("Export", color = Ink) }
-            TextButton(onClick = { confirm = true }) { Text("Delete", color = Red) }
-        }
-        Header(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
-            "${dayLabel(t.start)}, ${hm(t.start)} to ${hm(t.end)}")
-        Segments(listOf("Overview", "Analysis", "Graphs", "Data"), tab) { tab = it }
-        val scrub: (Float) -> Unit = { fx -> playing = false; pos = ts.posAt(fx) }
+    val scrub: (Float) -> Unit = { fx -> playing = false; intro = false; pos = ts.posAt(fx) }
+    val tools: @Composable () -> Unit = { TextButton(onClick = { export = true }) { Text("Export", color = Ink, fontSize = 15.sp) }; TextButton(onClick = { confirm = true }) { Text("Delete", color = Red, fontSize = 15.sp) } }
+    BackHandler(tab != 0) { tab = 0 }
+    if (tab != 0 || s.size < 2) Screen(cover = true) {
+        Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = { if (tab != 0) tab = 0 else back() }) { Text(if (tab != 0) "‹ The drive" else "‹ Trips", color = Ink, fontSize = 16.sp) }; Spacer(Modifier.weight(1f)); tools() }
         if (s.size < 2) { Panel { Note("The readings of this trip are missing.") }; return@Screen }
-        when (tab) { 1 -> { TripAnalysis(s, ts, t, c, scrub); return@Screen }; 2 -> { Graphs(s, ts, t, cur, c, scrub); return@Screen }; 3 -> { AllData(s, ts, t); return@Screen } }
-
-        // ---- Hero: the one number that matters, with context ----
-        Panel {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(Units.ef(t.per100), color = Ink, fontSize = 52.sp, fontWeight = FontWeight.Light)
-                Text(" ${Units.eU}", color = Dim, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Header(tripName(t, places), "${dayLabel(t.start)}, ${hm(t.start)} to ${hm(t.end)}")
+        Segments(listOf("Why", "Graphs", "Readings"), tab - 1) { tab = it + 1 }
+        when (tab) { 1 -> TripAnalysis(s, ts, t, c, scrub); 2 -> Graphs(s, ts, t, cur, c, scrub); else -> AllData(s, ts, t) }
+    }
+    else HeroPage(Page.TRIPS, tripName(t, places), "", when { t.per100.isNaN() -> "${Units.df(t.km)}, ${durFmt(t.minutes)}"; else -> { val n = if (usual.isNaN()) null else ((t.per100 / usual - 1) * 100).roundToInt(); val load = loadOf(t.per100, usual); val by = "${kotlin.math.abs(n ?: 0)}% ${if ((n ?: 0) < 0) "under" else "over"} your usual"
+            if (n == null) Units.df(t.km) + ", your first drive" else if (n == 0) "Right at your usual" else if (load == Load.USUAL) by.replaceFirstChar(Char::uppercase) else "${load.word} drive, $by" } },
+        "${dayLabel(t.start)} ${hm(t.start)}, ${Units.df(t.km)} in ${durFmt(t.minutes)}.", back, top = { tools() }, hero = {
+            DriveGraph(ts, c ?: 0f, scrub)
+            Slider(value = c ?: 0f, onValueChange = scrub, modifier = Modifier.padding(horizontal = 14.dp), colors = SliderDefaults.colors(thumbColor = Yellow, activeTrackColor = Yellow, inactiveTrackColor = pal.off))
+            val kmh = s.subList(max(0, i - 5), min(s.size, i + 6)).vals { it.kmh }.average(); val kw = s.subList(max(0, i - 3), min(s.size, i + 4)).vals { it.kw }.average()
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 26.dp)) {
+                @Composable fun now(v: String, n: String) = Column(Modifier.weight(1f)) { Text(v, color = Ink, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1); Text(n, color = Soft, fontSize = 14.sp) }
+                now(f(Units.spd(kmh), 0), Units.sU); now(if (kw.isNaN()) "–" else "${kotlin.math.abs(kw).roundToInt()} kW", if (kw <= -.5) "coming back" else "using"); now("${f(cur?.soc)}%", "battery")
+                val last = (i downTo max(0, i - 60)).firstNotNullOfOrNull { k -> s[k].inC.takeIf { !it.isNaN() } }
+                if (last != null) now(Units.deg(last), "cabin") else now(cur?.let { durFmt((it.t - s.first().t) / 60000.0) } ?: "–", "in")
             }
-            vsUsual(t.per100, usual)?.let { (txt, _) -> Note(txt) }
-            Row {
-                Stat("Distance", f(Units.d(t.km)), Units.dU, Modifier.weight(1f))
-                Stat("Time", durFmt(t.minutes), "", Modifier.weight(1f))
-                Stat("Energy", f(t.kwh, 1), "kWh", Modifier.weight(1f))
-            }
-            Row {
-                Stat("Battery used", f(t.socStart - t.socEnd, 0), "%", Modifier.weight(1f))
-                Stat("Avg speed", f(Units.spd(t.avgKmh), 0), Units.sU, Modifier.weight(1f))
-                // what this trip cost at home, with ~10% charging losses
-                Stat("Cost", "₹" + f(t.kwh * Prefs.tariff(ctx) * 1.1, 0), "", Modifier.weight(1f))
-            }
-        }
-
-        // ---- Map + replay ----
+        }) {
+        if (!t.per100.isNaN() && !usual.isNaN()) { val others = remember { TripStore.list(ctx).filter { it.id != t.id && it.km >= 1 && !it.per100.isNaN() } }; val near = others.filter { kotlin.math.abs(it.outdoorC - t.outdoorC) <= 4 }
+            val rows = listOfNotNull(Triple("This drive", t.per100, loadOf(t.per100, usual).color), Triple("Your usual", usual, pal.off), if (near.sumOf { it.km } < 20) null else Triple("Same weather, ${Units.deg(t.outdoorC - 4)} to ${Units.deg(t.outdoorC + 4)}", allPer100(near), pal.off)); val most = rows.maxOf { it.second } * 1.02
+            if (others.isNotEmpty()) Sec("Against your other drives", "${Units.eU}. " + if (Units.e(20.0) > Units.e(10.0)) "Shorter is better." else "Shorter bars used less.") { rows.forEach { (n, v, col) -> HBar(n, Units.ef(v), v / most, col) } } }
+        if (t.regenKwh > .01 && t.kwh > 0) { val part = t.regenKwh / (t.kwh + t.regenKwh);
+            Sec(if (t.per100 > 0) "Braking gave you ${Units.df(t.regenKwh / t.per100 * 100)} back" else "Braking gave back ${f(t.regenKwh, 2)} kWh", "${(part * 100).roundToInt()}% of what left the battery came back.") { val grow = LocalGrow.current; val m = pen()
+                Canvas(Modifier.fillMaxWidth().height(66.dp)) { val h = 42.dp.toPx(); val r = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()); val cut = (size.width * (1 - part)).toFloat()
+                    drawRoundRect(Blue, size = Size((cut - 2.dp.toPx()) * grow.value, h), cornerRadius = r); drawRoundRect(Green, Offset(cut, 0f), Size((size.width - cut) * grow.value, h), r)
+                    if (cut > 150.dp.toPx()) say(m, "${f(t.kwh, 2)} kWh used up", 14.dp.toPx(), 11.dp.toPx(), OnFill, 15, FontWeight.Bold); if (size.width - cut > 44.dp.toPx()) say(m, f(t.regenKwh, 2), (cut + size.width) / 2, 11.dp.toPx(), OnFill, 15, FontWeight.Bold, .5f)
+                    say(m, "Given back by braking, ${f(t.regenKwh, 2)} kWh", size.width, h + 6.dp.toPx(), Green.text, 14, FontWeight.SemiBold, 1f) } } }
+        val temps = remember(ts) { listOf(Triple("Cabin", Blue) { x: Sample -> x.inC }, Triple("Outside", Amber) { x: Sample -> x.outC }, Triple("Battery", Violet) { x: Sample -> x.battC }).map { (n, col, get) -> Series(ts.binned { Units.t(get(it)) }, col, n) }.filter { x -> x.v.count { !it.isNaN() } > 1 } }
+        if (temps.isNotEmpty()) { val (title, sub) = remember(s) { cabinSaid(s) }; Sec(title, sub) { TripChart(temps, Units.tU, ts.xMax, ts.xUnit, c, scrub, height = 170.dp) } }
+        val from = remember(s) { startPsi(s) }; val to = remember(s) { s.lastOrNull { !it.psi.isNaN() }?.tp }
+        if (from != null && to != null) { val up = to.zip(from) { b, a -> b - a }; val even = up.max() - up.min() < 1.5
+            Sec(if (even) "All four tyres warmed up evenly" else "${WHEELS[up.indexOf(if (up.max() - up.average() > up.average() - up.min()) up.max() else up.min())]} changed differently", "Open dot at the start, full dot at the end.") { Spans(WHEELS.indices.map { Triple(WHEELS[it], from[it], to[it]) }) { "${Units.pf(it)} ${Units.pU}" } } }
+        Sec("The drive in figures") { Pairs(listOfNotNull("${f(t.kwh, 2)} kWh" to "used", "₹${rupees(t.kwh * Prefs.tariff(ctx) * 1.1)}" to "at your home rate", if (t.socStart.isNaN()) null else "${t.socStart.roundToInt()}% to ${t.socEnd.roundToInt()}%" to "battery", "${f(Units.spd(t.avgKmh), 0)} ${Units.sU}" to "average while moving", "${f(Units.spd(t.maxKmh), 0)} ${Units.sU}" to "fastest", "${t.climbM.roundToInt()} m" to "climbed")) }
+        Sec("Play it back") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TripMap(s, gpsAt, Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(24.dp)))
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(CircleShape).background(Ink).clickable { playing = !playing }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(52.dp).clip(CircleShape).background(Ink).clickable { intro = false; playing = !playing }, contentAlignment = Alignment.Center) {
                     Text(if (playing) "❚❚" else "▶", color = Bg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 Column(Modifier.padding(start = 16.dp).weight(1f)) {
@@ -209,7 +224,7 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
                     Note(if (cur == null) "" else "Replay the trip · ${durFmt((cur.t - s.first().t) / 60000.0)} in")
                 }
             }
-            Slider(value = pos, onValueChange = { playing = false; pos = it },
+            Slider(value = pos, onValueChange = { playing = false; intro = false; pos = it },
                 colors = SliderDefaults.colors(thumbColor = Ink, activeTrackColor = Ink, inactiveTrackColor = Edge))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Note("Replay speed  ")
@@ -226,15 +241,8 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
                 }
             }
         }
-
-        Panel("Conditions") {
-            val v = remember(s) { listOf<(Sample) -> Double>({ it.outC }, { it.inC }, { it.battC }, { it.psi }).map { g -> s.vals(g).let { if (it.isEmpty()) null else Triple(it.first(), it.average(), it.last()) } } }
-            fun span(i: Int, show: (Double) -> String) = v[i]?.let { (a, _, b) -> if (show(a) == show(b)) show(a) else "${show(a)} to ${show(b)}" } ?: "–"
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Stat("Outside", span(0) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[0]?.second)); Stat("Inside", span(1) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[1]?.second)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Stat("Battery", span(2) { Units.deg(it) }, "", Modifier.weight(1f), tempColor(v[2]?.second)); Stat("Tyres", span(3) { Units.pf(it) }, Units.pU, Modifier.weight(1f)) }
-            Text("See them through the trip", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { tab = 1 }.padding(vertical = 4.dp))
-        }
-
+        } }
+        Sec { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // ---- Driving style ----
         Panel("Driving style") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -264,6 +272,8 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
             StatLine("Worst stretch" to "${f(ok.maxOrNull())} kWh/100", "Regen" to "${f(t.regenKwh, 2)} kWh",
                 "Regen as range" to Units.df(t.regenKwh / t.per100 * 100))
         }
+        } }
+        Sec { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Go("Every graph and reading of this drive") { tab = 2 }; Go("What weather, tyres and speed did to it", false) { tab = 1 } } }
     }
     if (export) AlertDialog(
         onDismissRequest = { export = false }, containerColor = CardC,
@@ -278,6 +288,42 @@ fun TripDetail(t: TripSummary, startTab: Int = 0, back: () -> Unit) {
         confirmButton = { TextButton(onClick = { TripStore.delete(ctx, t.id); confirm = false; back() }) { Text("Delete", color = Red) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep") } },
     )
+}
+
+/** What the cabin did: how long it took to get comfortable from a hot start, or how it compares with outside. Title and line under it. */
+internal fun cabinSaid(s: List<Sample>): Pair<String, String> {
+    val inC = s.filter { !it.inC.isNaN() }; val out = s.vals { it.outC }.average(); if (inC.isEmpty()) return "How warm the battery got" to "From ${Units.deg(s.vals { it.battC }.firstOr())} to ${Units.deg(s.vals { it.battC }.lastOr())}."
+    val first = inC.first(); val ok = inC.firstOrNull { it.inC <= 26 }
+    if (first.inC >= 28.5 && ok != null) { val m = ((ok.t - s.first().t) / 60_000.0).roundToInt().coerceAtLeast(1); return "The cabin took $m ${if (m == 1) "minute" else "minutes"} to cool" to "From ${Units.deg(first.inC)} to a comfortable ${Units.deg(26.0)}." }
+    val d = inC.map { it.inC }.average() - out
+    return (if (d.isNaN() || kotlin.math.abs(d) < 1) "The cabin stayed as warm as outside" else "The cabin was ${Units.dt(kotlin.math.abs(d)).roundToInt()}° ${if (d < 0) "cooler" else "warmer"} than outside") to "From ${Units.deg(first.inC)} at the start to ${Units.deg(inC.last().inC)} at the end."
+}
+
+/** Speed as a hill with the power under it: up is using, down is coming back. Drag along it. */
+@Composable
+private fun DriveGraph(ts: TripSeries, at: Float, scrub: (Float) -> Unit) {
+    val v = remember(ts) { ts.binned(120) { Units.spd(it.kmh) } }; val kw = remember(ts) { ts.binned(60) { it.kw } }; val m = pen()
+    val top = (v.filter { !it.isNaN() }.maxOrNull() ?: 1.0).coerceAtLeast(10.0); val line = ticks(0.0, top, 2).last { it <= top + 1e-9 }; val most = kw.filter { !it.isNaN() }.maxOfOrNull { kotlin.math.abs(it) }?.coerceAtLeast(1.0) ?: 1.0
+    Canvas(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp).height(218.dp)
+        .pointerInput(ts) { detectTapGestures { scrub((it.x / size.width).coerceIn(0f, 1f)) } }.pointerInput(ts) { detectHorizontalDragGestures { ch, _ -> ch.consume(); scrub((ch.position.x / size.width).coerceIn(0f, 1f)) } }) {
+        val h = 150.dp.toPx(); fun y(q: Double) = (h - q / (top * 1.08) * (h - 14.dp.toPx())).toFloat()
+        fun x(i: Int) = size.width * i / (v.size - 1)
+        
+        val p = Path(); var pen = false; val fill = Path(); var x0 = 0f
+        v.forEachIndexed { i, q -> if (q.isNaN()) { if (pen) { fill.lineTo(x(i - 1), h); fill.close() }; pen = false } else if (!pen) { p.moveTo(x(i), y(q)); x0 = x(i); fill.moveTo(x0, h); fill.lineTo(x0, y(q)); pen = true } else { p.lineTo(x(i), y(q)); fill.lineTo(x(i), y(q)) } }
+        if (pen) { fill.lineTo(size.width, h); fill.close() }
+        drawPath(fill, Edge); val cut = size.width * at
+        clipRect(right = cut) { drawPath(fill, pal.off.copy(alpha = .55f)) }
+        drawLine(Ink.copy(alpha = .22f), Offset(0f, y(line)), Offset(size.width, y(line)), 1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 9f)))
+        drawPath(p, Ink, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        val base = h + 34.dp.toPx(); val bw = size.width / kw.size
+        kw.forEachIndexed { i, q -> if (!q.isNaN()) { val l = (q / most * 30.dp.toPx()).toFloat(); val past = (i + .5f) * bw <= cut; val col = if (q < 0) Green else Yellow
+            drawRoundRect(if (past) col else col.copy(alpha = .45f), Offset(i * bw + bw * .2f, if (l > 0) base - l else base), Size(bw * .6f, kotlin.math.abs(l).coerceAtLeast(1.5f)), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) } }
+        drawLine(Edge, Offset(0f, base), Offset(size.width, base), 1.dp.toPx())
+        drawRoundRect(pal.hero.copy(alpha = .8f), Offset(0f, y(line) - 22.dp.toPx()), Size(58.dp.toPx(), 20.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(6.dp.toPx())); say(m, "${line.roundToInt()} ${Units.sU}", 4.dp.toPx(), y(line) - 21.dp.toPx(), Soft)
+        drawLine(Yellow, Offset(cut, 0f), Offset(cut, size.height), 2.5.dp.toPx())
+        v.getOrNull(((v.size - 1) * at).roundToInt())?.takeIf { !it.isNaN() }?.let { q -> drawCircle(pal.hero, 9.dp.toPx(), Offset(cut, y(q))); drawCircle(Yellow, 6.5.dp.toPx(), Offset(cut, y(q))) }
+    }
 }
 
 /** Plain-language observations about the trip. */
@@ -314,9 +360,10 @@ fun TripMap(s: List<Sample>, at: Sample?, modifier: Modifier) {
         MapView(c).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            setBackgroundColor(CardC.toArgb()); overlayManager.tilesOverlay.loadingBackgroundColor = CardC.toArgb(); overlayManager.tilesOverlay.loadingLineColor = Edge.toArgb()
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            // dark grey map: greyscale, then invert and dim
-            overlayManager.tilesOverlay.setColorFilter(android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(
+            // light grey by day; at night greyscale, then inverted and dimmed
+            overlayManager.tilesOverlay.setColorFilter(if (pal !== Night) android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(.12f) }) else android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(
                 -.21f, -.72f, -.07f, 0f, 255f,
                 -.21f, -.72f, -.07f, 0f, 255f,
                 -.21f, -.72f, -.07f, 0f, 255f,
@@ -414,7 +461,7 @@ private fun AllData(s: List<Sample>, ts: TripSeries, t: TripSummary) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(g.tint, .2f)).padding(20.dp)) {
             Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Ico(g.icon, g.tint, 22.dp); Text(g.name, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp)) }
             have.forEachIndexed { i, (r, v, line) ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .07f)))
+                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = .07f)))
                 fun n(x: Double) = f(x, r.digits)
                 Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

@@ -1,5 +1,14 @@
 package com.akki.konatrip
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -44,51 +53,64 @@ const val PAST = 300_000L // how much the live graph shows, ms
 /** Always on top while driving; what you pinned on Live follows. */
 private val DRIVING = listOf("range", "soc", "cur.km", "cur.drive", "cur.eff", "cur.regen")
 
-/** The drive happening now, in widgets: speed, power and which way it goes, then this trip, the car and your own readings. */
+/** The drive happening now: what the battery is doing around the speed, this drive settling towards your usual, then the live graph and your own readings. */
 @Composable
-fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = emptyList()) = Screen(hero = 8) {
+fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = emptyList()) {
     val ctx = LocalContext.current
-    val trips = remember { TripStore.list(ctx) }
+    val trips = remember { TripStore.list(ctx) }; val usual = remember { allPer100(trips) }
     val pins = remember { Dash.phone(ctx) }
-    val snap = Snap(car, s, trips, null, tariff = Prefs.tariff(ctx))
-    Text("Driving", fontSize = 32.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.8).sp)
-    Panel {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(s.kmh?.let { f(Units.spd(it), 0) } ?: "–", color = Ink, fontSize = 104.sp, lineHeight = 96.sp, letterSpacing = (-4).sp, fontWeight = FontWeight.Medium)
-            Text(Units.sU, color = Soft, fontSize = 20.sp, modifier = Modifier.padding(start = 8.dp, bottom = 12.dp))
+    val snap = Snap(car, s, trips, null, tariff = Prefs.tariff(ctx)); val kw = s.car.powerKw; val t = s.trip
+    HeroPage(Page.DRIVE, Cars.now.short, if (kw == null) s.status.ifEmpty { "Driving" } else "Driving, connected", "", hero = {
+        PowerDial(s.kmh, kw)
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val m = Cars.now.motorKw
+            Text(when { kw == null -> "Waiting for the car"; kw <= -1 -> "Braking puts back ${(-kw).roundToInt()} kW"; kw < 1 -> "Coasting"; kw < m * .2 -> "Cruising gently on ${kw.roundToInt()} kW"; kw < m * .5 -> "Pulling on ${kw.roundToInt()} kW"; else -> "Pulling hard, ${kw.roundToInt()} kW" },
+                color = if (kw != null && kw <= -1) Green.text else Ink, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            car.maxRegenKw?.takeIf { it > 1 }?.let { Text("Braking can give back up to ${it.roundToInt()} kW", color = Ink, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp)) }
         }
+    }) {
+        if (t != null && !usual.isNaN()) { // the log is read again every 200 m
+            val line by produceState<List<Pair<Double, Double>>>(emptyList(), (t.km * 5).toInt()) { value = withContext(Dispatchers.IO) { settling(TripStore.samples(ctx, t.id)) } }
+            line.lastOrNull()?.let { (_, now) -> Sec(when (loadOf(now, usual)) { Load.LIGHT -> "Lighter than your usual"; Load.USUAL -> "Right at your usual"; else -> if (t.km < 5) "Settling to your usual" else "Heavier than your usual" }, "${Units.eU} so far" + if (t.km < 5) ". The first kilometres usually cost more." else ".") {
+                val hi = maxOf(usual * 1.6, line.maxOf { it.second }.coerceAtMost(usual * 2.5)); Trend(line, usual * .5, hi, Blue, usual * .5 to usual, "Under your usual, ${Units.ef(usual)}", "${Units.ef(now)} now", "Start", Units.df(t.km)) } } }
+        val soc = snap.soc; if (soc != null) Sec("Battery for this drive", "${soc.roundToInt()}% now" + (snap.rangeKm?.let { ", ${Units.df(it, 0)} left." } ?: ".")) {
+            val from = t?.socStart?.takeIf { !it.isNaN() && it > soc } ?: soc; val g = LocalGrow.current; val m = pen()
+            Canvas(Modifier.fillMaxWidth().height(58.dp)) { val r = CornerRadius(8.dp.toPx()); val h = 34.dp.toPx(); val w = size.width * (soc / 100).toFloat() * g.value
+                drawRoundRect(CardC, size = Size(size.width, h), cornerRadius = r); val x = size.width * (from / 100).toFloat() * g.value
+                if (x > w + 2) drawRoundRect(Blue, Offset(w + 2.dp.toPx(), 0f), Size((x - w - 2.dp.toPx()).coerceAtLeast(2f), h), r)
+                drawRoundRect(levelColor(soc), size = Size(w, h), cornerRadius = r); if (w > 90.dp.toPx()) say(m, "${soc.roundToInt()}% left", 12.dp.toPx(), 7.dp.toPx(), OnFill, 15, FontWeight.Bold)
+                if (from - soc >= .5) say(m, "Blue: this drive, ${f(from - soc, 0)}%", x, h + 6.dp.toPx(), Blue.text, at = .5f, weight = FontWeight.SemiBold) }
+        }
+        val temps = listOfNotNull(car.indoorC?.let { Triple("Cabin", it, Green) }, car.outdoorC?.let { Triple("Outside", it, Amber) }, car.battMaxC?.let { Triple("Battery", it.toDouble(), Violet) })
+        if (temps.isNotEmpty()) Sec(car.indoorC?.let { i -> car.outdoorC?.let { o -> (o - i).let { d -> if (abs(d) < 1) "Cabin is as warm as outside" else "Cabin is ${Units.dt(abs(d)).roundToInt()}° ${if (d > 0) "cooler" else "warmer"} than outside" } } } ?: "Battery at ${Units.deg(temps[0].second)}") { if (car.indoorC == null) Temps(temps, 15.0..38.0) else Temps(temps, 20.0..26.0) }
+        Sec { LiveGraph(past) }
+        Sec("Your readings") { MyReadings((DRIVING + pins).distinctBy(Dash::id), snap) }
+        Sec("Everything else") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { AllReadings(car, pins.map(Dash::id).toSet()) } }
     }
-    PowerPanel(s.car.powerKw)
-    snap.rangeWhy?.let { Chip(it, if ("−" in it) Amber else Green, big = true) }
-    MyReadings((DRIVING + pins).distinctBy(Dash::id), snap)
-    LiveGraph(past)
-    AllReadings(car, pins.map(Dash::id).toSet())
+}
+
+/** Energy per distance from the start to each point of the drive, as (0..1 of the way, kWh/100 km). Starts after 300 m. */
+internal fun settling(s: List<Sample>): List<Pair<Double, Double>> {
+    if (s.size < 2) return emptyList(); val ts = TripSeries(s); val end = ts.totalKm; if (end < .5) return emptyList()
+    return (1..40).mapNotNull { k -> val at = end * k / 40; val i = ts.km.indexOfFirst { it >= at }; if (i < 0 || ts.km[i] < .3) null else k / 40.0 to ts.kwh[i] / ts.km[i] * 100 }
 }
 
 private val OUT_KW get() = Cars.now.motorKw // a fixed scale: the car's own limits move with speed and temperature, so a bar scaled to them says nothing
 private val IN_KW get() = OUT_KW * .6
 
-/** Power now, in words and as a bar: left of the mark braking fills the battery, right of it driving empties it. */
+/** Power as an arc round the speed: left of the mark braking fills the battery, right of it driving empties it. */
 @Composable
-private fun PowerPanel(kw: Double?) = Panel {
-    val back = kw != null && kw <= -1
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(kw?.let { "${abs(it).roundToInt()}" } ?: "–", color = if (back) Green else Ink, fontSize = 56.sp, lineHeight = 56.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Medium)
-        Text("kW", color = Soft, fontSize = 20.sp, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp).weight(1f))
-        Text(when { kw == null -> "Not read yet"; back -> "Charging the battery"; kw < 1 -> "Coasting"; else -> "Using the battery" }, color = if (back) Green else Soft, fontSize = 16.sp, modifier = Modifier.padding(bottom = 6.dp))
-    }
-    Column {
-        Canvas(Modifier.fillMaxWidth().height(28.dp)) {
-            val r = CornerRadius(8.dp.toPx()); val zero = size.width * (IN_KW / (IN_KW + OUT_KW)).toFloat()
-            drawRoundRect(Color.White.copy(alpha = .11f), cornerRadius = r)
-            val w = (abs(kw ?: 0.0) / (IN_KW + OUT_KW) * size.width).toFloat()
-            if (back) { val x = max(0f, zero - w); drawRoundRect(Green, Offset(x, 0f), Size(zero - x, size.height), r) }
-            else if (kw != null && kw >= 1) drawRoundRect(Blue, Offset(zero, 0f), Size(min(w, size.width - zero), size.height), r)
-            drawRect(Color.White, Offset(zero - 1.5.dp.toPx(), 0f), Size(3.dp.toPx(), size.height))
-        }
-        Row(Modifier.padding(top = 6.dp)) {
-            Text("Regen", color = Green, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text("Power", color = Blue, fontSize = 13.sp)
-        }
+private fun PowerDial(kmh: Double?, kw: Double?) {
+    val still = LocalStill.current; val q by animateFloatAsState((kw ?: 0.0).toFloat(), if (still) tween(0) else spring(.9f, 90f), label = "power"); val m = pen()
+    Canvas(Modifier.fillMaxWidth().height(246.dp).semantics { contentDescription = "${kmh?.roundToInt() ?: 0} ${Units.sU}, ${kw?.roundToInt() ?: 0} kilowatts" }) {
+        val sw = 34.dp.toPx(); val r = minOf(size.width / 2 - 40.dp.toPx(), 168.dp.toPx()); val c = Offset(size.width / 2, r + sw / 2 + 12.dp.toPx()); val tl = c - Offset(r, r); val box = Size(2 * r, 2 * r)
+        val zero = (IN_KW / (IN_KW + OUT_KW) * 180).toFloat(); val a = (q / (IN_KW + OUT_KW) * 180).toFloat().coerceIn(-zero, 180 - zero)
+        drawArc(Edge, 180f, 180f, false, tl, box, style = Stroke(sw))
+        drawArc(if (a < 0) Green else if (q > OUT_KW * .5) Amber else Yellow, 180 + zero, a, false, tl, box, style = Stroke(sw))
+        val th = Math.toRadians(180.0 + zero); fun p(k: Float) = Offset(c.x + k * kotlin.math.cos(th).toFloat(), c.y + k * kotlin.math.sin(th).toFloat())
+        drawLine(Ink, p(r - sw / 2 - 4.dp.toPx()), p(r + sw / 2 + 4.dp.toPx()), 3.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+        say(m, kmh?.let { f(Units.spd(it), 0) } ?: "–", c.x, c.y - 122.dp.toPx(), size = 92, weight = FontWeight.Bold, at = .5f); say(m, Units.sU, c.x, c.y - 14.dp.toPx(), size = 16, at = .5f)
+        say(m, "Filling", c.x - r - sw / 2, c.y + 10.dp.toPx(), Green.text, 15, FontWeight.SemiBold); say(m, "Using", c.x + r + sw / 2, c.y + 10.dp.toPx(), Yellow.text, 15, FontWeight.SemiBold, 1f)
     }
 }
 

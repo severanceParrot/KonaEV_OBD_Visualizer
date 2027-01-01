@@ -92,7 +92,7 @@ private fun Compare(rows: List<Pair<String, Double>>) {
     val most = rows.maxOf { it.second }
     rows.forEachIndexed { i, (n, v) -> Column {
         Row { Text(n, color = if (i == 0) Ink else Soft, fontSize = 15.sp, modifier = Modifier.weight(1f)); Text("${Units.ef(v)} ${Units.eU}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
-        Box(Modifier.padding(top = 8.dp).fillMaxWidth((v / most).toFloat().coerceIn(.02f, 1f)).height(12.dp).clip(RoundedCornerShape(6.dp)).background(if (i == 0) consColor(v) else Color.White.copy(alpha = .22f)))
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth((v / most).toFloat().coerceIn(.02f, 1f)).height(12.dp).clip(RoundedCornerShape(6.dp)).background(if (i == 0) consColor(v) else Ink.copy(alpha = .22f)))
     } }
 }
 

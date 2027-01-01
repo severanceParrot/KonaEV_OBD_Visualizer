@@ -37,6 +37,8 @@ import java.io.File
 interface Decoder {
     val fast: List<Req>
     val slow: List<Req>
+    /** Not understood yet: asked now and then, only for the shared debug data. */
+    val rare: List<Req> get() = emptyList()
     fun apply(d: CarData, pid: String, r: ByteArray): CarData
 }
 
@@ -55,6 +57,8 @@ enum class CarModel(val make: String, val title: String, val short: String, val 
     val sendsAll get() = obd === Kona
     /** Where its pictures are: the phone's, and the drawn car screen's (internal build only). */
     val stage get() = if (folder.isEmpty()) "stage" else "stage-$folder"
+    /** Photographed all the way round, so it can stand side on and be turned by hand. */
+    val turns get() = folder.isEmpty()
     val art get() = folder.ifEmpty { "kona" }
     /** Has the pictures the drawn car screen is made of. A car without them gets the tiles. */
     fun drawn(c: Context) = "points.json" in c.assets.list(art).orEmpty()
@@ -72,10 +76,19 @@ object Cars {
     /** Nothing picked and nothing recorded: a new phone, so the app opens by asking. */
     fun unknown(c: Context) = !p(c).contains("car") && CarStore.savedAt(c) == 0L && Prefs.dongle(c) == null && TripStore.list(c).isEmpty()
     /** Only while [TripService] isn't at work: it writes to the car it started with. */
-    fun choose(c: Context, m: CarModel) { check(!TripService.busy); p(c).edit().putString("car", m.name).commit(); now = m; TripStore.forget() }
+    fun choose(c: Context, m: CarModel) { check(!TripService.busy); p(c).edit().putString("car", m.name).putString("last-${m.folder}", m.name).commit(); now = m; TripStore.forget() }
+    /** The car of another [folder] that was used last, or the first of that kind. */
+    fun last(c: Context, folder: String) = CarModel.entries.filter { it.folder == folder }.let { l -> l.firstOrNull { it.name == p(c).getString("last-$folder", null) } ?: l.first() }
+    /** Saves the trip under the car it was driven in, then changes car; the app opens again on [land]. */
+    suspend fun switch(c: Context, m: CarModel, page: Page) { TripService.stop(c); while (TripService.busy) delay(100); land = page; choose(c, m) }
+    var land = Page.HOME
 
     /** The car already in use is the right one. */
     fun keep(c: Context) = p(c).edit().putString("car", now.name).apply()
+
+    /** Since when a Tata's highest and lowest cell were read together (0.58). The gap between them before that says nothing. */
+    fun pairedSince(c: Context) = if (now.sendsAll) 0L else prefs(c, "car").getLong("paired", Long.MAX_VALUE)
+    fun paired(c: Context) { if (pairedSince(c) == Long.MAX_VALUE) prefs(c, "car").edit().putLong("paired", System.currentTimeMillis()).apply() }
 
     fun dir(c: Context) = if (now.folder.isEmpty()) c.filesDir else File(c.filesDir, now.folder).apply { mkdirs() }
     fun prefs(c: Context, name: String): SharedPreferences = c.getSharedPreferences(if (now.folder.isEmpty()) name else "$name-${now.folder}", Context.MODE_PRIVATE)
@@ -89,9 +102,7 @@ fun CarsScreen(done: () -> Unit = {}) = Screen {
     LaunchedEffect(want) {
         val m = want ?: return@LaunchedEffect
         if (m == Cars.now) { Cars.keep(ctx); return@LaunchedEffect done() }
-        TripService.stop(ctx) // closes and saves the trip under the car it was driven in
-        while (TripService.busy) delay(100)
-        Cars.choose(ctx, m)
+        Cars.switch(ctx, m, Page.HOME)
     }
     Lead("Which car do you drive?", "Each car keeps its own trips, charges and adapter.")
     CarModel.entries.groupBy { it.folder }.values.forEach { packs ->
@@ -108,7 +119,7 @@ fun CarsScreen(done: () -> Unit = {}) = Screen {
                 packs.forEach { m ->
                     val here = on && m == Cars.now
                     Text("${f(m.kwh)} kWh", color = if (here) Bg else Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(if (here) Ink else Color.White.copy(alpha = .08f))
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(if (here) Ink else Ink.copy(alpha = .08f))
                             .selectable(here, enabled = want == null, role = Role.RadioButton) { want = m }.padding(vertical = 14.dp))
                 }
             }
@@ -129,8 +140,21 @@ class KonaApp : Application() {
 object Tata : Decoder {
     private fun bms(id: String) = Req("785", "22$id", "78D")
     override val fast = listOf(bms("3401"), bms("3400"))
-    override val slow = listOf("3402", "3409", "340B", "3415", "3417", "3403", "3492", "3410", "347B", "347C", "3419", "341A", "3412").map(::bms) +
+    override val slow = listOf("3402", "3409", "340B", "3415", "3403", "3492", "3410", "347B", "347C", "3419", "341A", "3412").map(::bms) +
         Req("7E3", "22A001", "7EB")
+    // other Tatas: fault level, power limited; regen level, drive mode, the four doors
+    override val rare = listOf("340D", "340F").map(::bms) + listOf("3510", "3511", "351A", "351B", "351C", "351D").map { Req("7E3", "22$it", "7EB") }
+    private var ownGap = true // until it refuses
+
+    /** The highest and lowest cell come one at a time, and the whole pack dips between the two when the pedal moves, which looks like a weak cell.
+     *  Some send the gap itself, worked out in the car. Otherwise: lowest, highest, lowest again, and only a pair whose two lowest
+     *  agree within 20 mV. Returns (lowest, highest). */
+    fun cells(ask: (Req) -> ByteArray?): Pair<Double, Double>? {
+        if (ownGap) { val g = ask(bms("34D5"))?.takeIf { it.size == 5 }?.let { ((it[3].toInt() and 0xFF) shl 8) or (it[4].toInt() and 0xFF) }?.takeIf { it in 0..1500 }
+            if (g == null) ownGap = false else return ask(bms("3417"))?.let { apply(CarData(), "223417", it).cellMinV }?.let { it to it + g / 1000.0 } }
+        val (a, top, b) = listOf("3417", "3415", "3417").map { id -> ask(bms(id))?.let { r -> apply(CarData(), "22$id", r).let { it.cellMinV ?: it.cellMaxV } } ?: return null }
+        return if (kotlin.math.abs(a - b) <= .0201 && top >= minOf(a, b)) minOf((a + b) / 2, top) to top else null
+    }
 
     override fun apply(d: CarData, pid: String, r: ByteArray): CarData {
         val v = r.drop(3).fold(0L) { a, b -> (a shl 8) or (b.toLong() and 0xFF) }.toInt()

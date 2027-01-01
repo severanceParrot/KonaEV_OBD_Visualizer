@@ -24,6 +24,8 @@ data class CarData(
     val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR; psi is NaN for a wheel not read yet
     val cellMaxNo: Int? = null, val cellMinNo: Int? = null, // which cell is highest and lowest, on cars that send only those two
 ) {
+    /** Number of the lowest cell, counted from 1; null when none was sent or several share the lowest reading. */
+    val lowest get() = cellMinNo ?: cells.filterNotNull().takeIf { it.size > 10 }?.let { v -> v.min().let { lo -> if (v.count { it == lo } == 1) cells.indexOf(lo) + 1 else null } }
     val powerKw get() = if (voltage != null && current != null) voltage * current / 1000 else null
 
     /** Each value from this reading, or the last known one from [o] where this one has none. */

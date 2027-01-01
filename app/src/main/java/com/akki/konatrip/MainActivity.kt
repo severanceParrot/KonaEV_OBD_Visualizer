@@ -29,8 +29,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
@@ -98,14 +101,14 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME) } }
+            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Cars.land) } }
         }
     }
 }
 
 /**
  * Four tabs with the car (see [Stage]) moving in one shot behind them, and settings at the top right of each. A page
- * opened from a tab goes back to that tab, Maintenance to the settings it is in; back on a tab goes Home.
+ * opened from a tab goes back to that tab; back on a tab goes Home.
  */
 @Composable
 fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current)) {
@@ -139,14 +142,17 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
     else LaunchedEffect(stage) { stage.run() }
     val inset = WindowInsets.systemBars.asPaddingValues()
 
-    CompositionLocalProvider(LocalStage provides stage) {
+    CompositionLocalProvider(LocalStage provides stage, LocalStill provides still) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             StageView(stage, still, inset.calculateTopPadding())
             AnimatedContent(
                 targetState = open ?: shown,
                 transitionSpec = {
-                    // the new page rises once the car is under way; the old one is gone at once
-                    (fadeIn(tween(420, 140)) + slideInVertically(spring(.8f, 220f)) { it / 14 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(200)) { it / 40 })
+                    // pages lie side by side in the order of the tabs: the new one comes from its own side, the old one is gone at once
+                    fun at(x: Any) = (x as? Page ?: Page.TRIPS).ordinal * 2 + if (x is TripSummary) 1 else 0
+                    val d = if (at(targetState) < at(initialState)) -1 else 1
+                    if (still) fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                    else (fadeIn(tween(300, 110)) + slideInHorizontally(spring(.95f, 320f)) { d * it / 10 }) togetherWith (fadeOut(tween(130)) + slideOutHorizontally(tween(200)) { -d * it / 24 })
                 },
                 label = "page",
             ) { target ->
@@ -164,7 +170,7 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                                     onDelete = { ChargeLog.delete(ctx, it); edits++ }) { ChargeLog.update(ctx, it); edits++ } }
                             Page.HEALTH -> HealthScreen(live, car, savedAt, ::go)
                             Page.TYRES -> TyresScreen(car, savedAt)
-                            Page.CARE -> CareScreen(car)
+                            Page.CARE -> CareScreen(car) { go(back) }
                             Page.SETUP -> SetupScreen(::go)
                             Page.CARS -> CarsScreen { go(Page.HOME) }
                             Page.DESIGNER -> Box(Modifier.background(Bg).systemBarsPadding()) { DesignerScreen(live, car, savedAt, { go(tab) }) }
@@ -174,9 +180,9 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
             }
             if (open == null && !stage.covered && shown != Page.DESIGNER) {
                 val top = shown in TABS || shown == Page.DRIVE
-                TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
+                if (shown != Page.CARE) TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
                 if (shown == Page.SETUP || shown == Page.CARS) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
-                else TabBar(tab, inset.calculateBottomPadding(), Modifier.align(Alignment.BottomCenter)) { go(it) }
+                else TabBar(tab, inset.calculateBottomPadding(), still, Modifier.align(Alignment.BottomCenter)) { go(it) }
             }
         }
     }
@@ -186,7 +192,8 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
 @Composable
 private fun TopBar(stage: Stage, inset: Dp, back: (() -> Unit)?, settings: (() -> Unit)?) {
     fun up() = ((stage.scroll - 24) / 40).coerceIn(0f, 1f)
-    Row(Modifier.fillMaxWidth().drawBehind { drawRect(Brush.verticalGradient(.7f to Bg, 1f to Color.Transparent), alpha = up()) }
+    val floor = if (stage.page.stage) pal.hero else Bg
+    Row(Modifier.fillMaxWidth().drawBehind { drawRect(Brush.verticalGradient(.7f to floor, 1f to Color.Transparent), alpha = up()) }
         .padding(start = if (back == null) 20.dp else 8.dp, end = 16.dp, top = inset + 8.dp, bottom = 16.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         if (back != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) { Ico(Icons24.BACK, size = 24.dp, label = "Back") }
         Text(stage.page.title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).graphicsLayer { if (back == null) { alpha = up(); translationY = (1 - up()) * 8.dp.toPx() } })
@@ -194,22 +201,23 @@ private fun TopBar(stage: Stage, inset: Dp, back: (() -> Unit)?, settings: (() -
     }
 }
 
-private val TAB_ICONS = listOf(Icons24.HOME, Icons24.ROUTE, Icons24.PULSE, Icons24.BOLT)
+private val TAB_ICONS = listOf(Icons24.HOME, Icons24.ROUTE, Icons24.BOLT, Icons24.PULSE)
 
+/** The four tabs, the one you are on under a pill that slides from the last. */
 @Composable
-private fun TabBar(tab: Page, inset: Dp, modifier: Modifier, go: (Page) -> Unit) = Box(
-    modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, .6f to Bg)).padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = inset + 8.dp)) {
-    Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(32.dp)).background(Color(0xFF1C2027)).padding(4.dp)) {
-        TABS.forEachIndexed { i, p ->
-            val on = p == tab
-            val c by animateColorAsState(if (on) p.tint.takeIf { it != Page.HOME.tint } ?: Ink else Dim, tween(240), label = "tab")
-            val bg by animateColorAsState(if (on) p.tint.copy(alpha = .16f) else Color.Transparent, tween(240), label = "tab light")
-            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(bg).selectable(on, role = Role.Tab) { go(p) },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Ico(TAB_ICONS[i], c, 24.dp)
-                Text(p.title, color = c, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 4.dp))
+private fun TabBar(tab: Page, inset: Dp, still: Boolean, modifier: Modifier, go: (Page) -> Unit) = Column(modifier.fillMaxWidth().background(Bg)) {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = inset + 7.dp).height(56.dp)) {
+        val w = maxWidth / TABS.size; val at = w * TABS.indexOf(tab)
+        val x by animateDpAsState(at, if (still) tween(0) else spring(.78f, 380f), label = "pill")
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Ink))
+        Row(Modifier.fillMaxSize()) { TABS.forEachIndexed { i, p ->
+            val on = p == tab; val c by animateColorAsState(if (on) Bg else Dim, tween(240), label = "tab")
+            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).selectable(on, role = Role.Tab) { go(p) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                Ico(TAB_ICONS[i], c, 22.dp)
+                Text(p.title, color = c, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 3.dp))
             }
-        }
+        } }
     }
 }
 
@@ -264,7 +272,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Ico(Icons24.TOOL, Amber, 28.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Maintenance", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("Upkeep", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("Services, tyre changes, costs and what is due") }
         Ico(Icons24.GO, Soft, 20.dp)
     }
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) }
@@ -372,7 +380,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     }
     Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the ${f(Cars.now.kwh)} kWh ${Cars.now.title} · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
-    Note("3D models on Sketchfab, licensed CC BY 4.0 and rendered for this app: \"2019 Hyundai Kona EV\" by tonielpro520, and \"Tata Tiago\" by BHP3D (model and textures by RAY GAMER X), recoloured. Typeface: Figtree, SIL Open Font License.")
+    Note("3D models on Sketchfab, licensed CC BY 4.0 and rendered for this app: \"2019 Hyundai Kona EV\" by tonielpro520, and \"Tata Tiago\" by BHP3D (model and textures by RAY GAMER X), recoloured. Typeface: Hanken Grotesk, SIL Open Font License.")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("Kona model on Sketchfab", color = Dim) }
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/tata-tiago-7ae10b287a184453b19a83ed5b37c007"))) }) { Text("Tiago model on Sketchfab", color = Dim) }
     Spacer(Modifier.height(8.dp))

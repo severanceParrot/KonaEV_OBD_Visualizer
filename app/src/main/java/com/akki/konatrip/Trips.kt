@@ -199,7 +199,8 @@ object TripStore {
     fun rawSamples(c: Context, id: Long): List<Sample> {
         val lines = csvFile(c, id).takeIf { it.exists() }?.readLines() ?: return emptyList()
         val header = lines.firstOrNull()?.split(',') ?: return emptyList()
-        return lines.drop(1).mapNotNull { runCatching { Sample.parse(it, header) }.getOrNull() }
+        val since = Cars.pairedSince(c)
+        return lines.drop(1).mapNotNull { runCatching { Sample.parse(it, header).let { s -> if (s.t < since) s.copy(cellMin = Double.NaN, cellMax = Double.NaN) else s } }.getOrNull() }
     }
 
     /** Writes the summary, or drops trips under 300 m (e.g. sitting in the car, charging). */

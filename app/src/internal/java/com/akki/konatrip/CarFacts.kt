@@ -216,8 +216,8 @@ class CarFacts(
             return asin(sin(lat * r) * sin(dec) + cos(lat * r) * cos(dec) * cos(hour)) / r
         }
 
-        /** The widest gap between cells (mV) under 30 kW or more: a weak cell drops furthest when it works hardest. */
-        fun sagMv(s: List<Sample>) = s.filter { it.kw >= 30 && !it.cellMin.isNaN() && !it.cellMax.isNaN() }.takeIf { it.size >= 5 }?.maxOf { (it.cellMax - it.cellMin) * 1000 }
+        /** The middle one of the gaps between cells (mV) under 30 kW or more: a weak cell drops furthest when it works hardest, every time. */
+        fun sagMv(s: List<Sample>) = s.filter { it.kw >= 30 && !it.cellMin.isNaN() && !it.cellMax.isNaN() }.takeIf { it.size >= 5 }?.map { (it.cellMax - it.cellMin) * 1000 }?.sorted()?.let { it[it.size / 2] }
 
         /** Per wheel, psi lost a week against the mean of the other three: straight line through (time, pressures) over a week or more. */
         fun leaks(p: List<Pair<Long, List<Double>>>): List<Double?> = List(4) { w ->

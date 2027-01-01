@@ -1,5 +1,18 @@
 package com.akki.konatrip
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,7 +22,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,8 +51,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -56,30 +66,34 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * The app's screens: four [TABS], and the pages opened from them. Each has its own studio light ([tint], [glow])
- * and place for the car: [top] is where its picture starts, [seq] the camera move from home, null = the car leaves.
+ * The app's screens: four [TABS], and the pages opened from them. [seq] is the camera move from Home's side view,
+ * null = the car leaves. [stage] = the page opens with a picture on the lighter stage.
  */
-enum class Page(val title: String, val tint: Color, val glow: Float, val top: Float = 38f, val seq: String? = null) {
-    HOME("Home", Color(0xFF9FB6D4), .20f),
-    TRIPS("Trips", Blue, .28f),
-    HEALTH("Health", Green, .28f, 8f, "battery"),
-    CHARGE("Charging", Green, .34f, 8f, "charge"),
-    CARE("Maintenance", Amber, .27f, 8f, "service"),
+enum class Page(val title: String, val seq: String? = null, val stage: Boolean = false) {
+    HOME("Home", stage = true),
     /** What Home shows while you drive. */
-    DRIVE("Driving", Blue, .30f),
-    TYRES("Tyres", Amber, .27f, 10f, "tyres"),
-    CARS("Your car", Color(0xFF9FB6D4), .20f),
-    SETUP("Settings", Color(0xFF9FB6D4), .14f),
-    DESIGNER("Dashboards", Color(0xFF9FB6D4), .10f),
+    DRIVE("Driving", stage = true),
+    TRIPS("Trips", stage = true),
+    CHARGE("Charging", "charge", true),
+    HEALTH("Health", "battery", true),
+    CARE("Upkeep", stage = true),
+    TYRES("Tyres", "tyres"),
+    CARS("Your car"),
+    SETUP("Settings"),
+    DESIGNER("Dashboards");
+    /** The colour panels pick up a little of. */
+    val tint get() = when (this) { TRIPS, DRIVE -> Blue; HEALTH, CHARGE -> Green; TYRES, CARE -> Amber; else -> Soft }
 }
-val TABS = listOf(Page.HOME, Page.TRIPS, Page.HEALTH, Page.CHARGE)
+val TABS = listOf(Page.HOME, Page.TRIPS, Page.CHARGE, Page.HEALTH)
 
-/** The light a page is shown in; panels pick up a little of it. */
-val LocalTint = compositionLocalOf { Page.HOME.tint }
+/** The colour of the page; panels pick up a little of it. */
+val LocalTint = compositionLocalOf { Soft }
 val LocalStage = compositionLocalOf<Stage?> { null }
 
 private const val W = 680f; private const val H = 697f
-private val LENGTH = mapOf("charge" to 30, "battery" to 32, "tyres" to 36, "service" to 30)
+private val LENGTH = mapOf("charge" to 30, "battery" to 32, "tyres" to 36)
+/** The turntable frame that shows the car from the side, out of 60 all the way round. */
+private const val SIDE = 8f
 private val LOOP = mapOf("charge" to ("cl" to 24), "battery" to ("bl" to 16)) // what runs once the camera has arrived
 
 /**
@@ -93,27 +107,41 @@ class Stage(private val still: Boolean) {
     var dc by mutableStateOf(false)
     /** Something covers the page (a trip, a service visit): no car. */
     var covered by mutableStateOf(false)
-    /** How far the page has scrolled, dp. The car goes with it, slower, and fades. */
+    /** How far the page has scrolled, dp. The car goes with it, under the sections. */
     var scroll by mutableFloatStateOf(0f)
 
     var frame by mutableStateOf("turn00"); private set
-    var y by mutableFloatStateOf(Page.HOME.top); private set
+    var y by mutableFloatStateOf(10f); private set // top of the picture, dp under the status bar
     var gone by mutableFloatStateOf(0f); private set // 0 on stage, 1 left
+    /** The camera has finished its move to this page. */
+    var arrived by mutableStateOf(false); private set
+    /** Where each page keeps its place for the car, dp under the status bar: see [CarSlot]. */
+    val slots = mutableStateMapOf<Page, Float>()
+
+    private var turn = 0f; private var vt = 0f; private var held by mutableStateOf(false) // the turntable, in frames
+    fun hold() { held = true; vt = 0f }
+    fun drag(frames: Float) { turn += frames }
+    /** Let go: it keeps the finger's speed, [v] frames a second, and comes back to its side view. */
+    fun release(v: Float) { vt = v.coerceIn(-160f, 160f); held = false }
 
     private var seq = "charge"; private var pos = 0f; private var v = 0f; private var vy = 0f; private var loop = 0f
 
     private fun want() = if (covered) null else if (page == Page.CHARGE && !plugged) "battery" else page.seq
-    private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.SETUP || page == Page.CARS || page == Page.DESIGNER
-    private val outOfSight get() = scroll > 260
-    fun inputs() = listOf(page, plugged, dc, covered, outOfSight)
+    private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.CARE || page == Page.SETUP || page == Page.CARS || page == Page.DESIGNER
+    private val outOfSight get() = scroll > 480
+    fun inputs() = listOf(page, plugged, dc, covered, outOfSight, held, slots[page])
 
     /** Moves everything on by [dt] seconds; false once it has all come to rest. */
     fun step(dt: Float): Boolean {
         val want = want()
         if (want != null && seq != want && pos < .5f) { seq = want; pos = 0f; v = 0f }
         val end = LENGTH.getValue(seq).toFloat()
-        val goal = if (want == seq) end else 0f
-        val top = page.top
+        val rest0 = (if (page == Page.HOME && Cars.now.turns) SIDE else 0f).let { it + 60 * ((turn - it) / 60).roundToInt() } // the nearest way round
+        if (still) turn = rest0
+        if (!held) { val kt = if (want == null) 26f else 70f; vt += ((rest0 - turn) * kt - vt * 2 * sqrt(kt) * .95f) * dt; turn += vt * dt }
+        val front = abs(turn - 60 * (turn / 60).roundToInt()) < 1.5f // the camera moves start from the front corner
+        val goal = if (want == seq && front) end else 0f
+        val top = slots[page] ?: 10f
         if (still) { pos = goal; y = top; gone = if (away()) 1f else 0f }
         val k = if (want == seq || want == null) 34f else 120f
         v += ((goal - pos) * k - v * 2 * sqrt(k) * .94f) * dt; pos = (pos + v * dt).coerceIn(0f, end)
@@ -126,12 +154,16 @@ class Stage(private val still: Boolean) {
         frame = when {
             running != null -> running.first + two(loop.toInt())
             i > 0 -> seq + two(i)
-            else -> if (plugged) "plug00" else "turn00"
+            else -> (if (plugged) "plug" else "turn") + two(if (Cars.now.turns) Math.floorMod(turn.roundToInt(), 60) else 0)
         }
-        val rest = abs(goal - pos) < .05f && abs(v) < .05f && abs(top - y) < .1f && abs(vy) < .1f && abs(g - gone) < .004f
-        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g }
-        return !rest || running != null
+        arrived = want == seq && pos > end - 1
+        val rest = abs(goal - pos) < .05f && abs(v) < .05f && abs(top - y) < .1f && abs(vy) < .1f && abs(g - gone) < .004f && abs(rest0 - turn) < .05f && abs(vt) < .1f
+        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g; turn = rest0; vt = 0f }
+        return held || !rest || running != null
     }
+
+    /** With animations off nothing runs, so a page that has just been laid out puts the car in place itself. */
+    fun settle() { if (still) step(0f) }
 
     suspend fun run() {
         while (true) {
@@ -162,35 +194,48 @@ private class Frames(private val ctx: Context) {
     }
 }
 
-/** The studio light and the car. Sits behind the page; [inset] is the status bar's height. */
+/** The stage and the car on it. Sits behind the page; [inset] is the status bar's height. */
 @Composable
 fun StageView(stage: Stage, still: Boolean, inset: Dp) {
     val ctx = LocalContext.current
-    val p = stage.page
-    val tint by animateColorAsState(when { p == Page.HOME && stage.plugged -> if (stage.dc) Blue else Green; p == Page.CHARGE && stage.plugged && stage.dc -> Blue; else -> p.tint }, tween(900), label = "light")
-    val glow by animateFloatAsState(if (p == Page.HOME && stage.plugged) .28f else p.glow, tween(900), label = "glow")
-    Box(Modifier.fillMaxSize().clipToBounds()) {
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2, size.height * .34f); val r = size.height * .62f
-            scale(size.width * 1.2f / r, 1f, c) { drawCircle(Brush.radialGradient(0f to tint.copy(alpha = glow), .72f to Color.Transparent, center = c, radius = r), r, c) }
-        }
+    val floor by animateColorAsState(if (stage.page.stage && !stage.covered) pal.hero else Bg, tween(420), label = "stage")
+    Box(Modifier.fillMaxSize().clipToBounds().drawBehind { drawRect(floor) }) {
         val frames = remember { Frames(ctx) }
-        var img by remember { mutableStateOf(frames.load("turn00")) }
+        var img by remember { mutableStateOf(frames.load(stage.frame)) }
         if (still) img = remember(stage.frame) { frames.load(stage.frame) }
         else LaunchedEffect(stage) {
             snapshotFlow { stage.frame }.conflate().collect { f -> img = withContext(Dispatchers.Default) { frames.load(f) } }
         }
         Canvas(Modifier.fillMaxWidth().aspectRatio(W / H).graphicsLayer {
-            val s = stage.scroll
-            translationY = (inset + (stage.y - s * .55f - stage.gone * 40).dp).toPx()
-            val k = (1 - minOf(s, 300f) / 1500) * (1 - stage.gone * .5f); scaleX = k; scaleY = k
-            alpha = (1 - s / 260).coerceIn(0f, 1f) * (1 - stage.gone * 1.6f).coerceIn(0f, 1f)
+            translationY = (inset + (stage.y - stage.scroll).dp).toPx(); translationX = -stage.gone * size.width * 1.06f
+            alpha = (1.25f - stage.gone).coerceIn(0f, 1f)
         }) {
             // frames of the charging run are rendered green; a fast charge is blue
+            val tyres = stage.frame.startsWith("tyres")
             val blue = stage.dc && (stage.frame.startsWith("c") || stage.frame.startsWith("plug"))
-            drawImage(img, dstSize = IntSize(size.width.toInt(), size.height.toInt()), colorFilter = if (blue) toBlue else null, filterQuality = FilterQuality.Medium)
+            drawImage(img, dstSize = IntSize(size.width.toInt(), size.height.toInt()), colorFilter = if (blue) toBlue else if (tyres) plain else null, filterQuality = FilterQuality.Medium)
+            // from above it is rendered with its light filling the picture: let that fade into the page
+            if (tyres) drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(.84f to Color.Transparent, 1f to floor))
         }
     }
+}
+
+/** Takes the warm studio light off the car seen from above. */
+private val plain = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(.15f) })
+
+/** Room for the car in a page's hero: the camera brings it here, whatever stands above. [over] draws on top of it once it has arrived. */
+@Composable
+fun CarSlot(page: Page, height: Dp, over: @Composable BoxScope.() -> Unit = {}) {
+    val stage = LocalStage.current; val d = LocalDensity.current; val top = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
+    val wide = LocalConfiguration.current.screenWidthDp; val perFrame = with(d) { 5.dp.toPx() } // one turntable frame for every 5 dp of finger
+    Box(Modifier.fillMaxWidth().height(height)
+        .onGloballyPositioned { c -> if (stage != null && stage.page == page) { val y = c.positionInRoot().y / d.density + stage.scroll - top.value - wide * (H / W) * .25f
+            if (abs((stage.slots[page] ?: -999f) - y) > .5f) { stage.slots[page] = y; stage.settle() } } }
+        .then(if (stage != null && page == Page.HOME && Cars.now.turns) Modifier.pointerInput(stage) {
+            val speed = VelocityTracker()
+            detectHorizontalDragGestures({ stage.hold(); speed.resetTracking() }, { stage.release(speed.calculateVelocity().x / perFrame) }, { stage.release(0f) }) { ch, dx ->
+                speed.addPosition(ch.uptimeMillis, ch.position); stage.drag(dx / perFrame); ch.consume() }
+        } else Modifier)) { if (stage?.arrived == true) over() }
 }
 
 /** Tells the car how far this page has scrolled. */
