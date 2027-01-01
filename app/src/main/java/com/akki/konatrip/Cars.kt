@@ -76,12 +76,9 @@ object Cars {
     /** Nothing picked and nothing recorded: a new phone, so the app opens by asking. */
     fun unknown(c: Context) = !p(c).contains("car") && CarStore.savedAt(c) == 0L && Prefs.dongle(c) == null && TripStore.list(c).isEmpty()
     /** Only while [TripService] isn't at work: it writes to the car it started with. */
-    fun choose(c: Context, m: CarModel) { check(!TripService.busy); p(c).edit().putString("car", m.name).putString("last-${m.folder}", m.name).commit(); now = m; TripStore.forget() }
-    /** The car of another [folder] that was used last, or the first of that kind. */
-    fun last(c: Context, folder: String) = CarModel.entries.filter { it.folder == folder }.let { l -> l.firstOrNull { it.name == p(c).getString("last-$folder", null) } ?: l.first() }
-    /** Saves the trip under the car it was driven in, then changes car; the app opens again on [land]. */
-    suspend fun switch(c: Context, m: CarModel, page: Page) { TripService.stop(c); while (TripService.busy) delay(100); land = page; choose(c, m) }
-    var land = Page.HOME
+    fun choose(c: Context, m: CarModel) { check(!TripService.busy); p(c).edit().putString("car", m.name).commit(); now = m; TripStore.forget() }
+    /** Saves the trip under the car it was driven in, then changes car; the app opens again on Home. */
+    suspend fun switch(c: Context, m: CarModel) { TripService.stop(c); while (TripService.busy) delay(100); choose(c, m) }
 
     /** The car already in use is the right one. */
     fun keep(c: Context) = p(c).edit().putString("car", now.name).apply()
@@ -102,7 +99,7 @@ fun CarsScreen(done: () -> Unit = {}) = Screen {
     LaunchedEffect(want) {
         val m = want ?: return@LaunchedEffect
         if (m == Cars.now) { Cars.keep(ctx); return@LaunchedEffect done() }
-        Cars.switch(ctx, m, Page.HOME)
+        Cars.switch(ctx, m)
     }
     Lead("Which car do you drive?", "Each car keeps its own trips, charges and adapter.")
     CarModel.entries.groupBy { it.folder }.values.forEach { packs ->

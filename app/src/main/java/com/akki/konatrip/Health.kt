@@ -15,14 +15,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.abs
@@ -77,7 +75,6 @@ fun HealthScreen(s: LiveState, car: CarData, savedAt: Long, go: (Page) -> Unit =
         when { none -> "Connect to the car once, and what it says about itself stays here."; list == null -> "Going through what they recorded."; bad > 0 -> list.first().title + "."; else -> car.soh?.let { "The car reports ${f(it, 0)}% battery health." } ?: "From ${facts.drives} drives in the last 90 days." },
         hero = {
             CarSlot(Page.HEALTH, 216.dp) { (list?.firstOrNull { it.title == open } ?: list?.firstOrNull { it.mark == Mark.BAD })?.let { Marker(it) } }
-            CarSwitch(s.recording)
         }) {
         if (list != null) Sec("Possible issues", "Known problems of the ${if (all) "2020 Kona Electric" else "Tiago EV"}, checked against your car. Tap one to open it.") {
             list.forEach { i -> IssueRow(i, facts, open == i.title) { open = if (open == i.title) null else i.title } }; Box(Modifier.fillMaxWidth().height(1.dp).background(Edge)) }
@@ -129,18 +126,6 @@ private fun BoxScope.Marker(i: Issue) = BoxWithConstraints(Modifier.matchParentS
     val x by animateFloatAsState(i.x, spring(.85f, 260f), label = "x"); val y by animateFloatAsState(i.y, spring(.85f, 260f), label = "y")
     val ping = if (still) null else rememberInfiniteTransition(label = "ping").animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearOutSlowInEasing)), label = "ping")
     Canvas(Modifier.fillMaxSize()) { val at = Offset(size.width * x, size.height * y); ping?.let { drawCircle(c.copy(alpha = .4f * (1 - it.value)), (9 + 20 * it.value).dp.toPx(), at) }; drawCircle(pal.hero, 11.dp.toPx(), at); drawCircle(c, 8.dp.toPx(), at) }
-}
-
-/** Kona or Tiago: the other car's own drives and readings, with the page staying here. */
-@Composable
-private fun CarSwitch(recording: Boolean) {
-    val ctx = LocalContext.current; val folders = remember { CarModel.entries.map { it.folder }.distinct() }; var want by remember { mutableStateOf<CarModel?>(null) }
-    LaunchedEffect(want) { want?.let { Cars.switch(ctx, it, Page.HEALTH) } }
-    Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Edge).padding(3.dp)) { folders.forEach { fo -> val on = fo == Cars.now.folder; val m = if (on) Cars.now else Cars.last(ctx, fo)
-            Text(m.short, color = if (on) Bg else Dim, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(21.dp)).background(if (on) Ink else Color.Transparent).selectable(on, enabled = !recording && want == null, role = Role.Tab) { if (!on) want = m }.padding(horizontal = 20.dp, vertical = 11.dp)) } }
-        if (want != null) Text("Opening…", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(start = 12.dp))
-    }
 }
 
 @Composable

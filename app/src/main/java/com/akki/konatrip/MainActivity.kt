@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
         TripStore.upgrade(this)
         Units.load(this)
         setContent {
-            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Cars.land) } }
+            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME) } }
         }
     }
 }

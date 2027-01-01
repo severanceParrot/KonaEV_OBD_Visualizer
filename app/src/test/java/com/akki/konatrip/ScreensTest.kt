@@ -227,7 +227,7 @@ class ScreensTest {
     @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-xxhdpi")
     fun app() { maintenanceData(); TABS.forEach { shot("app_${it.name.lowercase()}") { App(it, still = true) } }; shot("app_settings") { App(Page.SETUP, still = true) }; shot("app_tyres") { App(Page.TYRES, still = true) }; shot("app_care") { App(Page.CARE, still = true) } }
 
-    /** The app with its motion running, a few seconds after a finger opens each tab: everything has arrived and nothing crashed. */
+    /** The app with its motion running, a few seconds after a finger opens each tab: everything has arrived and nothing crashed. Run it on its own to look at the pictures: after other tests here the clock can stand still. */
     @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
     @Test @Config(sdk = [34], qualifiers = "w384dp-h824dp-night-xxhdpi")
     fun appMoving() { maintenanceData(); org.robolectric.Shadows.shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
