@@ -1,4 +1,4 @@
-# AGENTS.md: setting up Kona Trips for a new owner
+# AGENTS.md: setting up Voltbook for a new owner
 
 You are an AI coding agent helping a Hyundai Kona Electric owner build and install this app. Follow these steps in order. Ask the owner only where a step says **Ask**. Explain each thing they must do by hand in plain words, because they may not be a developer.
 
@@ -37,7 +37,7 @@ Walk them through it:
 1. Pair the OBD adapter in Android **Bluetooth settings** (PIN `1234` or `0000`), with the car in READY.
 2. **Settings → OBD adapter →** allow Bluetooth and pick the adapter (**Show all paired devices** if it isn't listed).
 3. **Settings → Electricity price**: their home rate per kWh. The default 8 is a placeholder.
-4. **Live tab →** tap the plug button at the top right, and allow location and notifications. If they denied location before, they must allow it in Android **Settings → Apps → Kona Trips → Permissions**, because the app won't ask again.
+4. **Live tab →** tap the plug button at the top right, and allow location and notifications. If they denied location before, they must allow it in Android **Settings → Apps → Voltbook → Permissions**, because the app won't ask again.
 5. Optional: **Settings → Start automatically → Choose your car** (the car's own Bluetooth), then set location to **Allow all the time**.
 
 ## Step 4: Android Auto (needs Google Play)
@@ -64,12 +64,12 @@ Android Auto hides sideloaded apps of this kind, even with its "Unknown sources"
 4. The owner does this in [Play Console](https://play.google.com/console). You can't upload for them:
    - **Create app** (app, free, accept the declarations).
    - **Test and release → Testing → Internal testing → Testers**: create an email list with the Google account on their phone and save it.
-   - **Create new release**: accept Play App Signing, upload the `.aab`, name it (e.g. "Kona Trips 0.26"), then **Next → Save and publish**.
+   - **Create new release**: accept Play App Signing, upload the `.aab`, name it (e.g. "Voltbook 0.26"), then **Next → Save and publish**.
    - Play may ask for App content first (privacy policy URL, data safety, ads, target audience). Honest short answers: no ads, adults, location collected and kept on the device only, nothing shared.
    - If asked, add the **Android Auto** form factor (Advanced settings → Form factors).
    - Open the tester **opt-in link** on the phone, accept, and install from the Play Store. The first time can take up to an hour.
 5. If the sideloaded build is installed, move the data: **Back up trips** in the old app, install the Play app, **Restore** in the new one, then uninstall the old one.
-6. In the car, open **Kona Trips** from the Android Auto launcher (needs car app API 6 or later, which current Android Auto has).
+6. In the car, open **Voltbook** from the Android Auto launcher (needs car app API 6 or later, which current Android Auto has).
 
 **Cars:** `Cars.kt` has the list (`CarModel`), each one's OBD decoder and per-car folders and prefs: use `Cars.dir` and `Cars.prefs`, never `filesDir` directly. Phone pictures are in `assets/stage*`, the drawn car screen's in `src/internal/assets/<art>`; both come from `tools/kona-render` (car screen: render.py, scene.py; phone: `stage/`; `tiago.py` turns the petrol model into the EV).
 

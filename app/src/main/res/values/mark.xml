@@ -1,0 +1,13 @@
+<!-- The Voltbook mark, on Android's 108-unit icon canvas: a V of three battery cells and a road. Opening.kt draws the same road. -->
+<resources>
+    <string name="mark_road" translatable="false">M67.4,32.5Q67.8,31.6 68.8,31.6L75.9,31.6Q77.6,31.6 77,33.2L62.4,75.1Q61.9,76.4 60.4,76.4L53,76.4Q51,76.4 51.7,74.7Z</string>
+    <string name="mark_lane_1" translatable="false">M58.3,72.6L59.8,68.5</string>
+    <string name="mark_lane_2" translatable="false">M62.2,62L63.4,58.7</string>
+    <string name="mark_lane_3" translatable="false">M65.8,52.4L66.8,49.7</string>
+    <color name="mark_bg">#FFE6EAED</color>
+    <color name="mark_cell_1">#FF27704F</color>
+    <color name="mark_cell_2">#FF3C8F6C</color>
+    <color name="mark_cell_3">#FF62B08F</color>
+    <color name="mark_ink">#FF1A1F25</color>
+    <color name="mark_off">#FFC9D1D7</color>
+</resources>

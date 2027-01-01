@@ -1,0 +1,25 @@
+<!-- The opening screen: the cells charge from the bottom up while the road lights. Opening.kt takes over from here, with the same times. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+<vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+<path android:fillColor="@color/mark_off" android:pathData="M44.29,62.3L50.89,62.3C52.54,62.3 54.37,63.64 54.97,65.3L57.92,73.5C58.52,75.16 57.66,76.5 56,76.5L49.4,76.5C47.74,76.5 45.92,75.16 45.32,73.5L42.37,65.3C41.77,63.64 42.63,62.3 44.29,62.3Z" />
+<group><clip-path android:name="fill_1" android:pathData="M20,76.5L90,76.5L90,76.5L20,76.5Z" /><path android:fillColor="@color/mark_cell_1" android:pathData="M44.29,62.3L50.89,62.3C52.54,62.3 54.37,63.64 54.97,65.3L57.92,73.5C58.52,75.16 57.66,76.5 56,76.5L49.4,76.5C47.74,76.5 45.92,75.16 45.32,73.5L42.37,65.3C41.77,63.64 42.63,62.3 44.29,62.3Z" /></group>
+<path android:fillColor="@color/mark_off" android:pathData="M38.74,46.9L45.34,46.9C47,46.9 48.83,48.24 49.42,49.9L52.38,58.1C52.97,59.76 52.11,61.1 50.46,61.1L43.86,61.1C42.2,61.1 40.37,59.76 39.78,58.1L36.82,49.9C36.23,48.24 37.09,46.9 38.74,46.9Z" />
+<group><clip-path android:name="fill_2" android:pathData="M20,61.1L90,61.1L90,61.1L20,61.1Z" /><path android:fillColor="@color/mark_cell_2" android:pathData="M38.74,46.9L45.34,46.9C47,46.9 48.83,48.24 49.42,49.9L52.38,58.1C52.97,59.76 52.11,61.1 50.46,61.1L43.86,61.1C42.2,61.1 40.37,59.76 39.78,58.1L36.82,49.9C36.23,48.24 37.09,46.9 38.74,46.9Z" /></group>
+<path android:fillColor="@color/mark_off" android:pathData="M33.2,31.5L39.8,31.5C41.46,31.5 43.28,32.84 43.88,34.5L46.83,42.7C47.43,44.36 46.57,45.7 44.91,45.7L38.31,45.7C36.66,45.7 34.83,44.36 34.23,42.7L31.28,34.5C30.68,32.84 31.54,31.5 33.2,31.5Z" />
+<group><clip-path android:name="fill_3" android:pathData="M20,45.7L90,45.7L90,45.7L20,45.7Z" /><path android:fillColor="@color/mark_cell_3" android:pathData="M33.2,31.5L39.8,31.5C41.46,31.5 43.28,32.84 43.88,34.5L46.83,42.7C47.43,44.36 46.57,45.7 44.91,45.7L38.31,45.7C36.66,45.7 34.83,44.36 34.23,42.7L31.28,34.5C30.68,32.84 31.54,31.5 33.2,31.5Z" /></group>
+<path android:fillColor="@color/mark_off" android:pathData="@string/mark_road" android:strokeColor="@color/mark_bg" android:strokeWidth="2.6" />
+<path android:fillColor="@color/mark_off" android:pathData="@string/mark_road" />
+<group><clip-path android:name="light" android:pathData="M20,76.5L90,76.5L90,76.5L20,76.5Z" />
+<path android:fillColor="@color/mark_ink" android:pathData="@string/mark_road" />
+<path android:strokeColor="@color/mark_bg" android:strokeWidth="2.1" android:strokeLineCap="round" android:pathData="@string/mark_lane_1" />
+<path android:strokeColor="@color/mark_bg" android:strokeWidth="1.7" android:strokeLineCap="round" android:pathData="@string/mark_lane_2" />
+<path android:strokeColor="@color/mark_bg" android:strokeWidth="1.3" android:strokeLineCap="round" android:pathData="@string/mark_lane_3" />
+</group>
+</vector>
+    </aapt:attr>
+    <target android:name="fill_1"><aapt:attr name="android:animation"><objectAnimator android:propertyName="pathData" android:valueType="pathType" android:startOffset="0" android:duration="320" android:interpolator="@android:interpolator/decelerate_cubic" android:valueFrom="M20,76.5L90,76.5L90,76.5L20,76.5Z" android:valueTo="M20,76.5L90,76.5L90,62.3L20,62.3Z" /></aapt:attr></target>
+    <target android:name="fill_2"><aapt:attr name="android:animation"><objectAnimator android:propertyName="pathData" android:valueType="pathType" android:startOffset="190" android:duration="320" android:interpolator="@android:interpolator/decelerate_cubic" android:valueFrom="M20,61.1L90,61.1L90,61.1L20,61.1Z" android:valueTo="M20,61.1L90,61.1L90,46.9L20,46.9Z" /></aapt:attr></target>
+    <target android:name="fill_3"><aapt:attr name="android:animation"><objectAnimator android:propertyName="pathData" android:valueType="pathType" android:startOffset="380" android:duration="320" android:interpolator="@android:interpolator/decelerate_cubic" android:valueFrom="M20,45.7L90,45.7L90,45.7L20,45.7Z" android:valueTo="M20,45.7L90,45.7L90,31.5L20,31.5Z" /></aapt:attr></target>
+    <target android:name="light"><aapt:attr name="android:animation"><objectAnimator android:propertyName="pathData" android:valueType="pathType" android:startOffset="60" android:duration="750" android:interpolator="@android:interpolator/accelerate_decelerate" android:valueFrom="M20,76.5L90,76.5L90,76.5L20,76.5Z" android:valueTo="M20,76.5L90,76.5L90,31.5L20,31.5Z" /></aapt:attr></target>
+</animated-vector>

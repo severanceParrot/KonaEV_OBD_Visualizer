@@ -53,7 +53,7 @@ class TripService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("trip", "Trip recording", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "trip")
-            .setContentTitle("Kona Trips")
+            .setContentTitle("Voltbook")
             .setContentText("Watching for your ${Cars.now.short}")
             .setSmallIcon(R.drawable.ic_bolt)
             .setOngoing(true)

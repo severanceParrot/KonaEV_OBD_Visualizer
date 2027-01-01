@@ -78,6 +78,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,8 +101,9 @@ class MainActivity : ComponentActivity() {
         Configuration.getInstance().userAgentValue = packageName
         TripStore.upgrade(this)
         Units.load(this)
+        val opening = if (b == null && !animationsOff(this)) Opening.of(this) else null
         setContent {
-            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME) } }
+            KonaTheme { key(Cars.now) { App(if (Cars.unknown(this)) Page.CARS else Page.HOME, opening = opening) } }
         }
     }
 }
@@ -111,7 +113,7 @@ class MainActivity : ComponentActivity() {
  * opened from a tab goes back to that tab; back on a tab goes Home.
  */
 @Composable
-fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current)) {
+fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.current), opening: Opening? = null) {
     val ctx = LocalContext.current
     var page by rememberSaveable { mutableStateOf(start) }
     var tab by rememberSaveable { mutableStateOf(start.takeIf { it in TABS } ?: Page.HOME) }
@@ -141,12 +143,18 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
     if (still) stage.step(0f)
     else LaunchedEffect(stage) { stage.run() }
     val inset = WindowInsets.systemBars.asPaddingValues()
+    if (opening != null) { // the car waits outside until the mark comes apart
+        val wait by remember { derivedStateOf { opening.playing && !opening.parting } }
+        LaunchedEffect(wait) { stage.waiting = wait }
+    }
+    val rise = Modifier.graphicsLayer { alpha = if (opening?.playing == true) opening.part(250f, 650f) else 1f }
 
-    CompositionLocalProvider(LocalStage provides stage, LocalStill provides still) {
+    CompositionLocalProvider(LocalStage provides stage, LocalStill provides still, LocalOpening provides opening) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             StageView(stage, still, inset.calculateTopPadding())
             AnimatedContent(
                 targetState = open ?: shown,
+                modifier = rise,
                 transitionSpec = {
                     // pages lie side by side in the order of the tabs: the new one comes from its own side, the old one is gone at once
                     fun at(x: Any) = (x as? Page ?: Page.TRIPS).ordinal * 2 + if (x is TripSummary) 1 else 0
@@ -182,8 +190,9 @@ fun App(start: Page = Page.HOME, still: Boolean = animationsOff(LocalContext.cur
                 val top = shown in TABS || shown == Page.DRIVE
                 if (shown != Page.CARE) TopBar(stage, inset.calculateTopPadding(), back = if (top) null else ({ go(back) }), settings = if (top) ({ go(Page.SETUP) }) else null)
                 if (shown == Page.SETUP || shown == Page.CARS) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset.calculateBottomPadding() + 16.dp).background(Brush.verticalGradient(0f to Color.Transparent, .5f to Bg)))
-                else TabBar(tab, inset.calculateBottomPadding(), still, Modifier.align(Alignment.BottomCenter)) { go(it) }
+                else TabBar(tab, inset.calculateBottomPadding(), still, Modifier.align(Alignment.BottomCenter).then(rise)) { go(it) }
             }
+            if (opening != null) OpeningView(opening)
         }
     }
 }
@@ -249,7 +258,7 @@ fun rememberLocationAsk(): () -> Unit {
     if (show) AlertDialog(
         onDismissRequest = { show = false },
         title = { Text("Location in the background") },
-        text = { Text("Kona Trips collects your location to draw the route of each trip, even when the app is closed or not in use. This only happens while a trip is recording, which starts when your phone connects to your car and shows a notification.\n\nYour routes stay on this phone. They are never uploaded or shared.\n\nNext, Android asks for location. Choose \"Allow all the time\".") },
+        text = { Text("Voltbook collects your location to draw the route of each trip, even when the app is closed or not in use. This only happens while a trip is recording, which starts when your phone connects to your car and shows a notification.\n\nYour routes stay on this phone. They are never uploaded or shared.\n\nNext, Android asks for location. Choose \"Allow all the time\".") },
         confirmButton = { TextButton(onClick = { show = false
             if (has(ctx, Manifest.permission.ACCESS_FINE_LOCATION)) bg.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             else fg.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text("Continue") } },
@@ -378,7 +387,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
         OutlinedButton(onClick = { msg = runCatching { TripExport.shareAll(ctx); null }.getOrElse { "Couldn't make the export" } }) { Text("Export all trips") }
         msg?.let { Note(it) }
     }
-    Note("Kona Trips ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the ${f(Cars.now.kwh)} kWh ${Cars.now.title} · all trips stay on this phone")
+    Note("Voltbook ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · set up for the ${f(Cars.now.kwh)} kWh ${Cars.now.title} · all trips stay on this phone")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/severanceParrot/KonaEV_OBD_Visualizer/blob/main/PRIVACY.md"))) }) { Text("Privacy policy", color = Dim) }
     Note("3D models on Sketchfab, licensed CC BY 4.0 and rendered for this app: \"2019 Hyundai Kona EV\" by tonielpro520, and \"Tata Tiago\" by BHP3D (model and textures by RAY GAMER X), recoloured. Typeface: Hanken Grotesk, SIL Open Font License.")
     TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://sketchfab.com/3d-models/2019-hyundai-kona-ev-9d48397817094507a4e77f526b0cdb9e"))) }) { Text("Kona model on Sketchfab", color = Dim) }

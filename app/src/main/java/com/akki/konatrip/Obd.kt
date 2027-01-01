@@ -200,7 +200,7 @@ class ElmLink internal constructor(private val inp: InputStream, private val out
 
 /** Why the phone can't talk to the dongle, and what to do about it. */
 fun whyNot(e: Exception, bluetoothOn: Boolean, paired: Boolean) = when {
-    e is SecurityException -> "Kona Trips may not use Bluetooth. Allow it in Settings"
+    e is SecurityException -> "Voltbook may not use Bluetooth. Allow it in Settings"
     !bluetoothOn -> "Bluetooth is off on this phone"
     !paired -> "The adapter isn't paired with this phone any more. Pair it, then pick it in Settings"
     e is DongleSilent -> "The adapter is connected but doesn't reply. Unplug it from the car and plug it back in"

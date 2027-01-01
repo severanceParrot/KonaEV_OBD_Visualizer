@@ -3,5 +3,8 @@
         <item name="android:windowBackground">#FF171B20</item>
         <item name="android:statusBarColor">#FF171B20</item>
         <item name="android:navigationBarColor">#FF111418</item>
+        <item name="android:windowSplashScreenBackground">@color/mark_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/mark_opening</item>
+        <item name="android:windowSplashScreenAnimationDuration">900</item>
     </style>
 </resources>

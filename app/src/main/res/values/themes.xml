@@ -5,5 +5,8 @@
         <item name="android:navigationBarColor">#FFFAFBFB</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowSplashScreenBackground">@color/mark_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/mark_opening</item>
+        <item name="android:windowSplashScreenAnimationDuration">900</item>
     </style>
 </resources>

@@ -241,7 +241,7 @@ fun allPer100(trips: List<TripSummary>): Double {
     return if (km >= 1) trips.sumOf { it.kwh } / km * 100 else Double.NaN
 }
 
-/** Everything Kona Trips has logged, with regen turned into km at your average. */
+/** Everything Voltbook has logged, with regen turned into km at your average. */
 @Composable
 private fun AllTime(trips: List<TripSummary>) = Panel("All time") {
     val km = trips.sumOf { it.km }; val avg = allPer100(trips); val regen = trips.sumOf { it.regenKwh }

@@ -1,8 +1,8 @@
-# Kona Trips privacy policy
+# Voltbook privacy policy
 
 Last updated: 1 January 2027
 
-Kona Trips (Play package `dev.akki.konacluster`) is a trip and battery logger for the Hyundai Kona Electric. This page explains what the app does with your data.
+Voltbook (called Kona Trips before 0.60, Play package `dev.akki.konacluster`) is a trip and battery logger for the Hyundai Kona Electric. This page explains what the app does with your data.
 
 ## What the app collects
 

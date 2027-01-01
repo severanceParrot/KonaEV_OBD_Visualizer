@@ -135,7 +135,7 @@ object Goals {
         return l.map { Triple(it.getAddressLine(0) ?: it.featureName ?: text, it.latitude, it.longitude) }.distinctBy { it.first }
     }
 
-    private fun get(u: String): JSONObject { val h = URL(u).openConnection() as HttpURLConnection; h.connectTimeout = 10_000; h.readTimeout = 15_000; h.setRequestProperty("User-Agent", "KonaTrips/Android")
+    private fun get(u: String): JSONObject { val h = URL(u).openConnection() as HttpURLConnection; h.connectTimeout = 10_000; h.readTimeout = 15_000; h.setRequestProperty("User-Agent", "Voltbook/Android")
         try { if (h.responseCode != 200) throw IOException("${h.responseCode}"); return JSONObject(h.inputStream.use { it.readBytes().decodeToString() }) } finally { h.disconnect() } }
     private fun n(v: Double) = "%.5f".format(Locale.US, v)
 
@@ -184,7 +184,7 @@ fun Destination(s: Snap, facts: Facts?) {
     var text by rememberSaveable { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }; var wrong by remember { mutableStateOf<String?>(null) }; var found by remember { mutableStateOf<List<Triple<String, Double, Double>>>(emptyList()) }
     fun run(f: suspend () -> Unit) { if (busy) return; busy = true; wrong = null; scope.launch { try { f() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; wrong = if (e.message == "no road") "No road found to there." else "Couldn't reach the map service. Check the internet and try again." } finally { busy = false } } }
     fun go(p: Triple<String, Double, Double>) = run {
-        val me = withContext(Dispatchers.IO) { Goals.here(ctx) }; if (me == null) { wrong = "The phone doesn't know where it is yet. Turn on location, allow it for Kona Trips, and try again."; return@run }
+        val me = withContext(Dispatchers.IO) { Goals.here(ctx) }; if (me == null) { wrong = "The phone doesn't know where it is yet. Turn on location, allow it for Voltbook, and try again."; return@run }
         val n = withContext(Dispatchers.IO) { Goals.route(p.first.substringBefore(',').ifBlank { p.first }, me, p.second to p.third) }
         if (n.km < .3) { wrong = "You are already there."; return@run }; Goals.remember(ctx, p); Goals.set(ctx, n); found = emptyList(); text = ""
     }

@@ -1,4 +1,4 @@
-# Kona Trips: an OBD trip and battery dashboard for the Hyundai Kona Electric
+# Voltbook: an OBD trip and battery dashboard for the Hyundai Kona Electric
 
 An Android app that reads the Kona Electric over a Bluetooth OBD adapter. It logs every trip (GPS route, energy, driving style), every charge (with charge curves and an optional cost log), and battery and car health. On the car's Android Auto screen it shows four tabs of readings: the car, the current trip, range since the last full charge, and tyres and temperatures. A charging list replaces them while the car charges.
 
@@ -16,7 +16,7 @@ All data stays on the phone. There is no account, server or analytics.
 
 **Two car screens.** The `play` build uses the tiles above and is the one for open testing and production. The `internal` build has a drawn, moving screen instead: flat and matte like a Tesla's dash, with a rendered Kona, light by day and dark by night, laid out for the Kona's wide display and adapting to square and split ones. It shows what the car's own dash doesn't. The first page, Drive, is one living scene: the Kona fades in and its lights come on when the car starts, the camera swings behind it, and the road runs at your real speed under a sky that follows the sun, with light stretching ahead for power used and streaming back for power regained. Tap it for an X-ray (energy moving between battery and motor, the battery coloured by its temperature), a range map (how far you can go and still get home with 10 %, over roads you have driven; road distance is taken as 1.4 times the straight line) and the drive's route coloured by consumption, which also draws itself when a drive ends. The other pages are Power and speed (speed, power and battery, moving with every reading, in twelve themes: Standard, the default, one dial with the car on its road inside, Cockpit, Classic, Arcade, Lounge, Core, Track, Chrono, Roadster (three dials in bright rings), Five dials (overlapping, white by day), Hexagon and Twin arcs; choose one in the phone's Settings or tap the page in the car; each is light by day and dark at night, and its background runs on behind Android Auto's floating bar), This trip, Since last charge (of any size), Battery health, Tyres, and, while plugged in, Charging: the whole screen fills with light to the battery's level, faster on a fast charger. **Settings → Car screens** on the phone chooses which pages show and in what order, including the earlier Drive page (Drive, classic), and whether charging is the full-screen light or the earlier, plainer page. A tyre that hasn't reported yet shows as waiting, and nothing is worked out from the four until it has. Changing page flies the camera around the car. Google [doesn't review Android Auto on the internal testing track](https://developer.android.com/training/cars/distribute), but blocks drawn screens on open testing and production, so upload `internal` to **internal testing only** and never promote it. Its code and pictures live in `app/src/internal`, so the other builds can't contain them. Pages you made in the designer show on the `play` car screen only.
 
-**Get the app:** [Kona Trips on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.38 (code 61) turns them into icon tiles that say what the readings mean, with a tap for detail; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
+**Get the app:** [Voltbook (earlier Kona Trips) on Google Play](https://play.google.com/store/apps/details?id=dev.akki.konacluster) (India). Google rejected 0.33 (version code 56) for its drawn, animated Android Auto screen. 0.36 (version code 59) moves Android Auto to plain text tabs to pass that review, and 0.38 (code 61) turns them into icon tiles that say what the readings mean, with a tap for detail; 0.34 hid phantom charges logged before 0.33. Until a version is approved the link may show "not found". You can also build it yourself with the steps below.
 
 ## Screenshots
 
@@ -73,12 +73,12 @@ This gets the phone app running. Do this first even if you want Android Auto.
    ./gradlew installSideDebug          # macOS / Linux
    gradlew.bat installSideDebug        # Windows
    ```
-4. The app is called **Kona Trips** (package `com.akki.konatrip`).
+4. The app is called **Voltbook** (package `com.akki.konatrip`).
 
 ## 2. First-time setup in the app
 
 1. Pair the OBD adapter in the phone's **Bluetooth settings** first (PIN is usually `1234` or `0000`). The car must be on (READY) or the adapter powered.
-2. Open **Kona Trips → Settings → OBD adapter**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
+2. Open **Voltbook → Settings → OBD adapter**, allow Bluetooth, and pick your adapter. If it's not listed, tap **Show all paired devices**.
 3. **Settings → Electricity price**: enter what you pay per kWh at home. The default (₹8) is only a placeholder.
 4. Go to the **Car** tab and tap the Bluetooth chip at the top right. Allow **location** (for the route map) and **notifications** (the recording notice).
 5. Optional: **Settings → Start automatically → Choose your car** and pick the car's own Bluetooth (the one used for calls). Recording then starts when the phone connects to the car. For the route map on these trips, set the app's location permission to **Allow all the time**.
@@ -118,7 +118,7 @@ Android Auto only shows apps that were installed from Google Play. A sideloaded 
    - Under **Advanced settings → Form factors**, add **Android Auto** if Play asks for it.
    - Play may ask you to fill in a few App content items first (privacy policy, data safety, target audience). For internal testing, short honest answers are enough: the app collects location and stores it only on the device.
 5. Open the **opt-in link** from the Testers tab on the phone, accept, and install from the Play Store. It can take up to an hour to appear the first time.
-6. Connect the phone to the car. In Android Auto's launcher, open **Kona Trips**. Tap the tabs at the top to change pages.
+6. Connect the phone to the car. In Android Auto's launcher, open **Voltbook**. Tap the tabs at the top to change pages.
 
 **Updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build again (step 3), and upload a new internal testing release.
 

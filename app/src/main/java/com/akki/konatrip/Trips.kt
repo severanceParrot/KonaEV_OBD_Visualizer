@@ -251,7 +251,7 @@ object TripStore {
 
     fun dumpRaw(c: Context, raws: Map<String, String>) {
         File(c.filesDir, "raw_latest.txt").writeText(
-            "Kona Trips debug ${java.util.Date()} ${Cars.now}\n" + raws.entries.joinToString("\n") { "${it.key} -> ${it.value.replace("\r", " | ")}" }
+            "Voltbook debug ${java.util.Date()} ${Cars.now}\n" + raws.entries.joinToString("\n") { "${it.key} -> ${it.value.replace("\r", " | ")}" }
         )
     }
 }

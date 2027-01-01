@@ -1,0 +1,8 @@
+<resources>
+    <color name="mark_bg">#FF171B20</color>
+    <color name="mark_cell_1">#FF3C9A72</color>
+    <color name="mark_cell_2">#FF6DBE9A</color>
+    <color name="mark_cell_3">#FFA3DCC2</color>
+    <color name="mark_ink">#FFECEFF1</color>
+    <color name="mark_off">#FF2F3740</color>
+</resources>

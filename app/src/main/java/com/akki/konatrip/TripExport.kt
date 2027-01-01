@@ -39,7 +39,7 @@ object TripExport {
         "soh" to "Battery health (state of health), %",
     )
 
-    private val ABOUT get() = "Kona Trips export. Car: ${Cars.now.make} ${Cars.now.title}, $CAPACITY_KWH kWh battery. " +
+    private val ABOUT get() = "Voltbook export. Car: ${Cars.now.make} ${Cars.now.title}, $CAPACITY_KWH kWh battery. " +
         "Samples are logged about 3 times a second while the car answers the OBD dongle; fast values (power, voltage, current, " +
         "battery temperatures, cell min/max, 12 V) every sample, slower ones (outside/cabin temperature, tyres, odometer, health) " +
         "about every 8 seconds, so carry the last value forward. Trip energy = power integrated over time."
@@ -146,7 +146,7 @@ object TripExport {
     }
 
     private fun readme(n: Int) = buildString {
-        append("# Kona Trips export\n\n$ABOUT\n\n")
+        append("# Voltbook export\n\n$ABOUT\n\n")
         append("$n trips. Times in trips.csv are ISO 8601 with the phone's time zone; times inside files are Unix milliseconds (UTC).\n\n")
         append("## Files\n- `trips.csv`: one row per trip (summary, as the app shows it; the minutes parked after a drive are left out).\n")
         append("- `spreadsheets/<date>.csv`: the easiest one to open. One trip as a table, a row a second, local time, units in the headings, no holes.\n")
