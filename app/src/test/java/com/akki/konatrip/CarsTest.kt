@@ -32,6 +32,20 @@ class CarsTest {
         assertNull(read("6234013E80").current); assertNull(read("6234020000").socBms); assertNull(read("6234000000").voltage); assertNull(read("6234190096").cellMaxNo)
     }
 
+    /** The two ends of the cells count only when nothing moved in between, and never from trips before they were read together. */
+    @Test fun tataCellPairs() {
+        fun reply(q: Req, v: Int) = byteArrayOf(0x62, 0x34, q.pid.takeLast(2).toInt(16).toByte(), (v shr 8).toByte(), v.toByte())
+        Tata.cells { q -> reply(q, if (q.pid == "2234D5") 6 else 3308) }!!.let { assertEquals(3.308, it.first, 1e-6); assertEquals(3.314, it.second, 1e-6) } // the car's own gap
+        Tata.cells { null } // refused, as a Tigor does: from now on both ends
+        fun ask(vararg mv: Int): Pair<Double, Double>? { var i = 0; return Tata.cells { q -> val v = mv[i++]; byteArrayOf(0x62, 0x34, q.pid.takeLast(2).toInt(16).toByte(), (v shr 8).toByte(), v.toByte()) } }
+        assertEquals(3.281, ask(3280, 3292, 3282)!!.first, 1e-6); assertEquals(3.292, ask(3280, 3292, 3282)!!.second, 1e-6)
+        assertNull(ask(3050, 3292, 3270)); assertNull(Tata.cells { null })
+        Cars.choose(ctx, CarModel.TIAGO24); val s = (0..60).map { Sample(1_000_000L + it * 1000, 12.9 + it * .0001, 77.5, 900.0, 40.0, 80.0, 35.0, 29.0, Double.NaN, Double.NaN, 31.0, cellMin = 3.05, cellMax = 3.28) }
+        TripWriter(ctx, 1_000_000L).apply { s.forEach { add(it) }; finish() }
+        assertTrue(TripStore.rawSamples(ctx, 1_000_000L).let { it.isNotEmpty() && it.all { x -> x.cellMin.isNaN() } })
+        Cars.prefs(ctx, "car").edit().putLong("paired", 1).commit(); assertEquals(3.05, TripStore.rawSamples(ctx, 1_000_000L).first().cellMin, 1e-6)
+    }
+
     @Test fun carsKeepApart() {
         CarStore.save(ctx, CarData(socDisplay = 50.0)); Prefs.setDongle(ctx, "KONA")
         ChargeLog.add(ctx, ChargeSession(0, 3_600_000, 40.0, 60.0, 8.0, 7.0, true))

@@ -90,7 +90,7 @@ fun dayLabel(t: Long): String {
 
 fun hm(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
 
-/** Every drive by day or sorted, what a week, month or year adds up to, and what moves your range. */
+/** This week against the last, what moves your range, the speeds your car likes, and every drive. */
 @Composable
 fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
     val ctx = LocalContext.current
@@ -98,42 +98,73 @@ fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (
     val usual = remember(trips) { allPer100(trips) }
     val tariff = remember { Prefs.tariff(ctx) }
     val soh = remember { CarStore.load(ctx).soh }
-    var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the log, 1 totals, 2 what moves your range
+    var view by rememberSaveable { mutableIntStateOf(startView) } // 0 = the page, 1 totals, 2 what moves your range, 3 every drive
     var kind by rememberSaveable { mutableIntStateOf(startKind) } // of the totals: 1 week, 2 month, 3 year
     var back by rememberSaveable { mutableIntStateOf(0) } // how many weeks, months or years ago
     var sort by rememberSaveable { mutableIntStateOf(0) }
-    val list = rememberLazyListState()
-    ScrollsCar(list)
     @Composable fun chips(names: List<String>, at: Int, set: (Int) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         names.forEachIndexed { i, n -> Chip(n, if (at == i) Blue else Soft, Modifier.selectable(at == i, role = Role.RadioButton) { set(i) }, big = true) }
     }
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePadding(8), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Header("Trips", if (trips.isEmpty()) "Every drive is recorded here automatically" else "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total") }
-        if (trips.isEmpty()) {
-            item { Panel { Note("No trips yet. With the adapter plugged in and chosen in Settings, your next drive appears here with its route, speed, temperatures and battery data.") } }
-            return@LazyColumn
+    if (view != 0) {
+        CoversStage(); androidx.activity.compose.BackHandler { view = 0 }
+        LazyColumn(Modifier.fillMaxSize().background(Bg), contentPadding = pagePadding(8), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            item { TextButton({ view = 0 }) { Text("‹ Trips", color = Ink, fontSize = 16.sp) }; Header(listOf("", "What it adds up to", "What moves your range", "Your drives")[view]) }
+            when (view) {
+                1 -> { val p = period(kind, back); val inside = trips.filter { it.start in p.start until p.end }
+                    item(key = "kinds") { chips(listOf("Week", "Month", "Year"), kind - 1) { kind = it + 1; back = 0 } }
+                    item(key = "p$kind$back") { PeriodCard(p, inside, tariff, usual, older = trips.any { it.start < p.start }, newer = back > 0) { back += it } }
+                    if (trips.isNotEmpty()) item(key = "all") { AllTime(trips) } }
+                2 -> item(key = "range") { RangeAnalysis(trips, soh, open) }
+                else -> {
+                    item(key = "sort") { chips(listOf("Latest", "Longest", "Used most", "Smoothest"), sort) { sort = it } }; val most = trips.maxOfOrNull { it.km } ?: 1.0
+                    if (sort == 0) trips.groupBy { dayLabel(it.start) }.forEach { (day, list) ->
+                        item(key = "h$day") { Section(day, "${Units.df(list.sumOf { it.km })}, ${f(list.sumOf { it.kwh })} kWh, ₹${rupees(list.sumOf { it.kwh } * tariff * 1.1)}") }
+                        items(list, key = { it.id }) { t -> DriveRow(t, usual, most, false) { open(t) } }
+                    } else items(when (sort) {
+                        1 -> trips.sortedByDescending { it.km }
+                        2 -> trips.filter { !it.per100.isNaN() }.sortedByDescending { it.per100 }
+                        else -> trips.filter { it.km >= 1 }.sortedByDescending { it.score }
+                    }, key = { it.id }) { t -> DriveRow(t, usual, most, true) { open(t) } }
+                }
+            }
         }
-        item { Segments(listOf("Log", "Totals", "Analysis"), view) { view = it } }
-        if (view == 2) { item(key = "range") { RangeAnalysis(trips, soh, open) }; return@LazyColumn }
-        if (view == 1) {
-            val p = period(kind, back)
-            val inside = trips.filter { it.start in p.start until p.end }
-            item(key = "kinds") { chips(listOf("Week", "Month", "Year"), kind - 1) { kind = it + 1; back = 0 } }
-            item(key = "p$kind$back") { PeriodCard(p, inside, tariff, usual, older = trips.any { it.start < p.start }, newer = back > 0) { back += it } }
-            item(key = "all") { AllTime(trips) }
-            return@LazyColumn
-        }
-        item(key = "lately") { EfficiencyCard(trips) }
-        item(key = "sort") { chips(listOf("Latest", "Longest", "Used most", "Smoothest"), sort) { sort = it } }
-        if (sort == 0) trips.groupBy { dayLabel(it.start) }.forEach { (day, list) ->
-            item(key = "h$day") { Section(day, "${Units.df(list.sumOf { it.km })}, ${f(list.sumOf { it.kwh })} kWh, ₹${rupees(list.sumOf { it.kwh } * tariff * 1.1)}") }
-            items(list, key = { it.id }) { t -> TripCard(t, tariff, false) { open(t) } }
-        } else items(when (sort) {
-            1 -> trips.sortedByDescending { it.km }
-            2 -> trips.filter { !it.per100.isNaN() }.sortedByDescending { it.per100 }
-            else -> trips.filter { it.km >= 1 }.sortedByDescending { it.score }
-        }, key = { it.id }) { t -> TripCard(t, tariff, true) { open(t) } }
+        return
     }
+    val w = remember(trips) { weekOf(trips) }; val km = w.sumOf { it.now.sumOf { t -> t.km } }; val before = w.sumOf { it.before }; val d = Units.d(km - before).roundToInt()
+    HeroPage(Page.TRIPS, "Trips", "The last 7 days", when { trips.isEmpty() -> "No drives yet"; km < .05 -> "Parked all week"; before < 1 -> "${Units.df(km, 0)} this week"; abs(d) < 2 -> "${Units.df(km, 0)}, the same as the week before"; else -> "${Units.df(km, 0)}, ${abs(d)} ${Units.dU} ${if (d > 0) "more" else "less"} than the week before" },
+        if (trips.isEmpty()) "With the adapter plugged in and chosen in Settings, your next drive appears here with its route, speed, temperatures and battery data." else null, hero = {
+            if (trips.isNotEmpty()) Grow(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp)) { Column {
+                Cols(w.map { x -> Col(x.name, x.now.sortedBy { it.start }.map { it.km to loadOf(it.per100, usual).color }, ghost = x.before.takeIf { it > 0 }, onClick = x.now.maxByOrNull { it.km }?.let { { open(it) } }) }, 150.dp, "Kilometres each day")
+                Key("Light" to Green, "Usual" to pal.usual, "Heavy" to Amber); Text("Each block is a drive. Dashed is the same day a week earlier.", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) } }
+        }) {
+        if (trips.isEmpty()) return@HeroPage
+        val stats = rememberStats(trips)?.filter { it.first.km >= 1 && !it.first.per100.isNaN() }
+        if (stats == null) Sec { Note("Reading your drives…") } else {
+            val full = kwhLeft(100.0, soh); val ch = remember(stats) { rangeChanges(stats, full) }
+            if (ch.isNotEmpty()) Sec("What changes your range", "On a full battery, against your usual ${Units.df(full / usual * 100, 0)}. From your own drives.") { Diverge(ch.map { (n, v) -> Triple(n, v, "${if (v < 0) "−" else "+"}${Units.d(abs(v)).roundToInt()} ${Units.dU}") }); Spacer(Modifier.height(8.dp)); Go("See it drive by drive", false) { view = 2 } }
+            else Sec("What changes your range", "Appears after about 40 km in different weather, speeds and traffic.") { Go("See it drive by drive", false) { view = 2 } }
+            val n = SPEED_BANDS.size; val k = DoubleArray(n) { i -> stats.sumOf { it.second.km[i] } }; val e = DoubleArray(n) { i -> stats.sumOf { it.second.kwh[i] } }
+            val far = List(n) { i -> if (k[i] >= 3 && e[i] > 0) Units.d(full / (e[i] / k[i])) else Double.NaN }; val best = far.indices.filter { !far[it].isNaN() && k[it] >= 10 }.maxByOrNull { far[it] }
+            if (far.count { !it.isNaN() } >= 2) Sec(best?.let { "Your car likes ${speedName(it)} ${Units.sU}" } ?: "How far at each speed", "${if (Units.mi) "Miles" else "Kilometres"} on a full battery at each speed, in ${Units.sU}.") {
+                Cols(far.indices.filter { !far[it].isNaN() }.map { i -> Col(speedName(i).replace(" to ", "–"), listOf(far[i] to if (i == best) Green else pal.off), f(far[i], 0), if (i == best) Green.text else Ink) }, 150.dp, "Range at each speed") }
+        }
+        Sec("Your drives", "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total.") { val most = trips.take(12).maxOf { it.km }
+            trips.take(12).forEach { t -> DriveRow(t, usual, most, true) { open(t) } }
+            Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { if (trips.size > 3) Go("All ${trips.size} drives, sorted your way") { view = 3 }; Go("Totals by week, month and year", false) { view = 1 } } }
+    }
+}
+
+private fun speedName(i: Int): String {
+    fun s(v: Int) = Units.spd(v.toDouble()).roundToInt()
+    return if (i == 0) "under ${s(SPEED_BANDS[1])}" else if (i == SPEED_BANDS.lastIndex) "over ${s(SPEED_BANDS[i])}" else "${s(SPEED_BANDS[i])} to ${s(SPEED_BANDS[i + 1])}"
+}
+
+/** One of the last seven days: its drives, and the km of the same day a week earlier. */
+class WeekDay(val name: String, val now: List<TripSummary>, val before: Double)
+fun weekOf(trips: List<TripSummary>, now: Long = System.currentTimeMillis()): List<WeekDay> {
+    fun day(back: Int) = Calendar.getInstance().run { timeInMillis = now; listOf(Calendar.HOUR_OF_DAY, Calendar.MINUTE, Calendar.SECOND, Calendar.MILLISECOND).forEach { set(it, 0) }; add(Calendar.DAY_OF_YEAR, -back); timeInMillis }
+    fun on(back: Int) = (day(back) until day(back - 1)).let { r -> trips.filter { it.start in r } }
+    return (6 downTo 0).map { WeekDay(SimpleDateFormat("EEE", Locale.getDefault()).format(Date(day(it))).take(3), on(it), on(it + 7).sumOf { t -> t.km }) }
 }
 
 /** A calendar week (from Monday), month or year, cut into the [parts] its bars show: label, start, end. */
@@ -232,33 +263,16 @@ fun partOfDay(t: Long) = when (Calendar.getInstance().apply { timeInMillis = t }
     in 5..11 -> "Morning drive"; in 12..16 -> "Afternoon drive"; in 17..20 -> "Evening drive"; else -> "Night drive"
 }
 
+/** A drive in the list: where, when, and a bar as long as the drive in the colour of what it used. */
 @Composable
-private fun TripCard(t: TripSummary, tariff: Double, withDate: Boolean, onClick: () -> Unit) {
-    val ctx = LocalContext.current
-    val route by produceState<List<Pair<Double, Double>>>(emptyList(), t.id) { value = withContext(Dispatchers.IO) { runCatching { TripStore.route(ctx, t.id) }.getOrDefault(emptyList()) } }
+private fun DriveRow(t: TripSummary, usual: Double, most: Double, withDate: Boolean, onClick: () -> Unit) {
+    val ctx = LocalContext.current; val load = loadOf(t.per100, usual); val g = LocalGrow.current
     val places by produceState<Pair<String, String>?>(null, t.id) { value = withContext(Dispatchers.IO) { TripStore.places(ctx, t.id) } }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit()).clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RouteThumb(route, consColor(t.per100), Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF15202F)))
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(places?.let { (a, b) -> if (a == b) "Around $a" else "$a to $b" } ?: partOfDay(t.start),
-                    color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 24.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text((if (withDate) SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(t.start)) else "") + "${hm(t.start)} to ${hm(t.end)}, ${durFmt(t.minutes)}", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
-            }
-            Ico(Icons24.GO, Soft.copy(alpha = .7f), 16.dp)
-        }
-        // the same columns on every card, so trips compare down the list
-        Row {
-            @Composable fun cell(n: String, v: String, u: String, c: Color, w: Float) = Column(Modifier.weight(w)) {
-                Row(verticalAlignment = Alignment.Bottom) { Text(v, color = c, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false); if (u.isNotEmpty()) Text(" $u", color = Dim, fontSize = 12.sp, lineHeight = 20.sp, maxLines = 1, softWrap = false) }
-                Text(n, color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
-            }
-            cell("Distance", f(Units.d(t.km)), Units.dU, Ink, 1f)
-            cell(Units.eShort, Units.ef(t.per100), "", consColor(t.per100), 1f)
-            cell("Battery, %", if (t.socStart.isNaN() || t.socEnd.isNaN()) "–" else "${t.socStart.roundToInt()} to ${t.socEnd.roundToInt()}", "", Ink, 1.25f)
-            cell("Outside", Units.deg(t.outdoorC.takeIf { !it.isNaN() }), "", if (t.outdoorC.isNaN()) Dim else tempColor(t.outdoorC), .8f)
-            cell("Cost", "₹${rupees(t.kwh * tariff * 1.1)}", "", Soft, .7f)
-        }
+    Column(Modifier.fillMaxWidth().press("Open", onClick = onClick)) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Edge)); Spacer(Modifier.height(14.dp))
+        Row { Text(tripName(t, places), color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); Text(Units.df(t.km), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp)) }
+        Row(Modifier.padding(top = 2.dp)) { Text((if (withDate) dayLabel(t.start) + ", " else "") + hm(t.start) + (if (t.outdoorC.isNaN()) "" else ", ${Units.deg(t.outdoorC)} out"), color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text(if (t.per100.isNaN()) "" else "${load.word}, ${Units.ef(t.per100)}", color = Dim, fontSize = 14.sp) }
+        Canvas(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 16.dp).height(9.dp)) { drawRoundRect(load.color, size = Size((size.width * (t.km / most).coerceIn(.03, 1.0)).toFloat() * g.value, size.height), cornerRadius = CornerRadius(size.height / 2)) }
     }
 }
 

@@ -1,5 +1,9 @@
 package com.akki.konatrip
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import android.app.DatePickerDialog
 import android.app.Notification
 import android.app.NotificationChannel
@@ -68,6 +72,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // ---------- Logbook: car jobs and service visits the owner types in ----------
@@ -159,14 +164,17 @@ val SPEED_BANDS = listOf(0, 20, 40, 60, 80, 100)
  */
 class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: DoubleArray, val kwh: DoubleArray, private val more: DoubleArray) {
     operator fun get(name: String) = more[MORE.indexOf(name)]
-    fun line() = "v3,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
+    /** [name] for each tenth of the battery, 0 = under 10 %. */
+    fun tenths(name: String) = MORE.indexOf("${name}0").let { more.sliceArray(it until it + 10) }
+    fun line() = "v4,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
 
     companion object {
-        val MORE = listOf("psi", "psiEnd", "tyreC", "inC", "battC") + USES
+        val MORE = listOf("psi", "psiEnd", "tyreC", "inC", "battC") + USES + listOf("battTop", "allowHigh", "allowLow", "sagVA", "sagAA") +
+            listOf("dropAt", "kmAt", "kwhAt", "gapAt").flatMap { n -> List(10) { "$n$it" } }
 
         fun parse(l: String): TripStats? {
             val n = SPEED_BANDS.size
-            val v = l.trim().split(','); if (v.firstOrNull() != "v3" || v.size != 4 + 2 * n + MORE.size) return null
+            val v = l.trim().split(','); if (v.firstOrNull() != "v4" || v.size != 4 + 2 * n + MORE.size) return null
             fun some(from: Int, k: Int) = DoubleArray(k) { v[from + it].toDouble() }
             return TripStats(v[1].toLong(), v[2].toDouble(), v[3].toDouble(), some(4, n), some(4 + n, n), some(4 + 2 * n, MORE.size))
         }
@@ -186,7 +194,30 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
             return TripStats(id, end?.let { (it.cellMax - it.cellMin) * 1000 } ?: Double.NaN,
                 s.firstOrNull { !it.auxV.isNaN() }?.auxV ?: Double.NaN, km, kwh,
                 (listOf(startPsi(s)?.average() ?: Double.NaN, s.lastOrNull { !it.psi.isNaN() }?.psi ?: Double.NaN,
-                    mean { it.tt.average() }, mean { it.inC }, mean { it.battC }) + USES.map { uses[it] ?: Double.NaN }).toDoubleArray())
+                    mean { it.tt.average() }, mean { it.inC }, mean { it.battC }) + USES.map { uses[it] ?: Double.NaN } + byCharge(s)).toDoubleArray())
+        }
+
+        /** How the battery did at each level: the last part of [MORE]. */
+        private fun byCharge(s: List<Sample>): List<Double> {
+            val drop = DoubleArray(10); val km = DoubleArray(10); val kwh = DoubleArray(10); val gap = DoubleArray(10); val n = IntArray(10)
+            val high = ArrayList<Double>(); val low = ArrayList<Double>(); var va = 0.0; var aa = 0.0
+            fun at(soc: Double) = (soc / 10).toInt().coerceIn(0, 9)
+            val fast = s.filter { !it.volt.isNaN() && !it.amp.isNaN() }
+            s.forEach { x ->
+                if (x.soc.isNaN()) return@forEach
+                // pulling hard spreads the cells for a moment; the gap that counts is the one at rest or cruising
+                val g = (x.cellMax - x.cellMin) * 1000; if (!g.isNaN() && abs(x.kw) < (if (Cars.now.sendsAll) 15 else 3)) { gap[at(x.soc)] += g; n[at(x.soc)]++ }
+                if (x.maxPowerKw > 1) { if (x.soc >= 60) high += x.maxPowerKw else if (x.soc in 15.0..35.0) low += x.maxPowerKw } // some cars answer 0 here
+            }
+            s.filter { !it.soc.isNaN() }.zipWithNext { a, b ->
+                val h = (b.t - a.t) / 3_600_000.0; if (h <= 0 || h > 1.0 / 60) return@zipWithNext
+                val i = at(a.soc); drop[i] += a.soc - b.soc
+                if (h <= 10.0 / 3600) { if (!b.kmh.isNaN()) km[i] += b.kmh * h; if (!b.kw.isNaN()) kwh[i] += b.kw * h }
+            }
+            // volts lost for each amp more, from quick changes only, so the level going down doesn't count
+            fast.zipWithNext { a, b -> val dA = b.amp - a.amp; if (b.t - a.t in 1..3_000 && abs(dA) > 20) { va -= (b.volt - a.volt) * dA; aa += dA * dA } }
+            return listOf(s.map { it.battC }.filter { !it.isNaN() }.maxOrNull() ?: Double.NaN, high.average(), low.average(), va, aa) +
+                drop.toList() + km.toList() + kwh.toList() + gap.indices.map { if (n[it] >= 5) gap[it] / n[it] else Double.NaN }
         }
 
         /** Stats for every trip, worked out once per trip and kept beside it. Slow the first time: call off the main thread. */
@@ -250,30 +281,13 @@ private fun km(v: Int) = "%,d".format(v)
 // ---------- Tyres ----------
 
 /** Km and time left, whichever comes first: "in 1,398 km", "in 48 days", "due now". */
-fun Reminder.leftText(odo: Int?, now: Long): String {
+fun Reminder.leftText(odo: Int?, now: Long, perDay: Double = 40.0): String {
     val k = kmLeft(odo); val d = daysLeft(now)
     return when {
         (k ?: 1) <= 0 || (d ?: 1) <= 0 -> "due now"
-        k != null && (d == null || k < d * 40) -> "in ${km(k)} km"
+        k != null && (d == null || k < d * perDay) -> "in ${km(k)} km"
         d != null -> if (d < 60) "in $d days" else "in ${(d / 30.4).roundToInt()} months"
         else -> "needs the odometer"
-    }
-}
-
-/** How much of the interval is used up. */
-@Composable
-fun DueRing(used: Float, soon: Boolean, modifier: Modifier) = Canvas(modifier) {
-    val w = 5.dp.toPx(); val s = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
-    drawArc(Color.White.copy(alpha = .12f), 0f, 360f, false, Offset(w / 2, w / 2), s, style = Stroke(w))
-    drawArc(if (soon || used > .8f) Amber else Soft, -90f, 360f * used, false, Offset(w / 2, w / 2), s, style = Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-}
-
-@Composable
-private fun DueRow(r: Reminder, odo: Int?, now: Long) = Row(verticalAlignment = Alignment.CenterVertically) {
-    DueRing(r.used(odo, now), r.soon(odo, now), Modifier.size(42.dp))
-    Column(Modifier.padding(start = 16.dp)) {
-        Text(r.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Text(r.leftText(odo, now).replaceFirstChar(Char::uppercase), color = if (r.soon(odo, now)) Amber else Soft, fontSize = 14.sp)
     }
 }
 
@@ -305,9 +319,9 @@ fun TyresScreen(car: CarData, savedAt: Long) = Screen(hero = 0) {
 
 // ---------- Maintenance ----------
 
-/** What is due, the tyres' age, what the car costs, and the logbook. */
+/** The jobs ahead on a road, what a kilometre costs, the tyres' life, and the logbook. */
 @Composable
-fun CareScreen(car: CarData, startOpen: Long? = null, startEdit: LogEntry? = null) {
+fun CareScreen(car: CarData, startOpen: Long? = null, startEdit: LogEntry? = null, back: () -> Unit = {}) {
     val ctx = LocalContext.current
     var editing by remember { mutableStateOf(startEdit) }
     var openId by rememberSaveable { mutableStateOf(startOpen) }
@@ -318,51 +332,57 @@ fun CareScreen(car: CarData, startOpen: Long? = null, startEdit: LogEntry? = nul
     editing?.let { e -> CoversStage(); LogEditor(e, log, { editing = null }) { deleted -> edits++; editing = null; if (deleted) openId = null }; return }
     androidx.activity.compose.BackHandler(openId != null) { openId = null }
     log.firstOrNull { it.id == openId }?.let { e -> CoversStage(); ServiceVisit(e, { openId = null }) { editing = e }; return }
-    Screen(hero = 336) {
-        val due = Logbook.reminders(log).sortedByDescending { it.used(odo, now) }
-        val soon = due.filter { it.soon(odo, now) }
-        Lead(when { log.isEmpty() -> "Nothing logged yet."; soon.isNotEmpty() -> "${soon[0].name} is ${soon[0].leftText(odo, now).let { if (it == "due now") it else "due $it" }}."; due.isEmpty() -> "No reminders set."; else -> "Nothing due. ${due[0].name} is next." },
-            if (log.isEmpty()) "Log a service, a tyre change or a cost, and it reminds you when the next one is due." else odo?.let { "${km(it)} km on the clock." })
-        if (due.isNotEmpty()) Panel("Coming up") { due.forEach { DueRow(it, odo, now) } }
-        BigButton("Add to the logbook", Icons24.PLUS) { editing = newEntry("service", odo, log) }
+    val trips = remember { TripStore.listCached(ctx) }; val daily = remember { dayKm(trips) }; val pace = daily ?: 40.0
+    // when each job comes round: by its date, or by the km left at the pace of the last 30 days, whichever is first
+    fun days(r: Reminder): Double? = listOfNotNull(r.daysLeft(now)?.toDouble(), r.kmLeft(odo)?.let { k -> if (k <= 0) 0.0 else daily?.takeIf { it > .5 }?.let { k / it } }).minOrNull()
+    val due = Logbook.reminders(log).sortedWith(compareBy({ days(it) ?: 1e9 }, { -it.used(odo, now) })); val soon = due.filter { it.soon(odo, now) }
+    HeroPage(Page.CARE, "Upkeep", odo?.let { "${"%,d".format(Units.d(it.toDouble()).roundToInt())} ${Units.dU} on the clock" } ?: "",
+        when { log.isEmpty() -> "Nothing logged yet"; soon.isNotEmpty() -> "${soon[0].name} is ${soon[0].leftText(odo, now, pace).let { if (it == "due now") it else "due $it" }}"; due.isEmpty() -> "No reminders set"; else -> "${due[0].name} is next, ${due[0].leftText(odo, now, pace)}" },
+        if (log.isEmpty()) "Log a service, a tyre change or a cost, and it reminds you when the next one is due." else null, back, hero = {
+            if (due.isNotEmpty()) RoadAhead(due.take(4).map { r -> Triple(r.name, r.leftText(odo, now, pace).replaceFirstChar(Char::uppercase) + (days(r)?.takeIf { it > 14 }?.let { ", about " + SimpleDateFormat(if (it < 300) "MMMM" else "MMM yyyy", Locale.getDefault()).format(Date(now + (it * 86_400_000L).toLong())) } ?: ""), r.soon(odo, now)) })
+            Go("Add to the logbook", modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 26.dp)) { editing = newEntry("service", odo, log) }
+        }) {
+        val from = now - 365 * 86_400_000L; val year = log.filter { it.date >= from }; val drove = trips.filter { it.start >= from }
+        val parts = listOf(Triple("Electricity", drove.sumOf { it.kwh } * Prefs.tariff(ctx) * 1.1, Green), Triple("Service", year.filter { it.kind == "service" }.sumOf { it.total ?: 0.0 }, Blue),
+            Triple("Tyres", year.filter { it.kind in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, Amber), Triple("Other", year.filter { it.kind != "service" && it.kind !in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, pal.usual)).filter { it.second >= 1 }
+        val sum = parts.sumOf { it.second }
+        // the logbook can be older than the trips, so a cost per km only stands once the trips span the same year
+        val whole = drove.isNotEmpty() && trips.minOf { it.start } <= from + 30 * 86_400_000L; val each = sum / Units.d(drove.sumOf { it.km })
+        if (parts.isNotEmpty()) Sec(if (whole) "₹${f(each, 2)} a ${if (Units.mi) "mile" else "kilometre"}" else "₹${rupees(sum)} in the last 12 months", "What you logged, and electricity for the recorded drives at your home rate.") { parts.forEach { (n, v, c) -> HBar(n, "₹${rupees(v)}", v / parts.maxOf { it.second }, c) } }
         val set = log.filter { it.kind == "tyres" }.maxByOrNull { it.date }
-        if (set != null) Panel("This set of tyres") {
-            Row {
-                Stat("Driven", if (odo != null && set.odo != null) km(odo - set.odo) else "–", "km", Modifier.weight(1f), big = true)
-                Stat("Age", ageFmt(now - set.date), "", Modifier.weight(1f), big = true)
-            }
-            if (set.note.isNotBlank()) Note(set.note)
-        }
-        val from = now - 365 * 86_400_000L
-        val energy = remember { TripStore.listCached(ctx).filter { it.start >= from }.sumOf { it.kwh } * Prefs.tariff(ctx) * 1.1 }
-        val year = log.filter { it.date >= from }
-        CostPanel(listOf(Triple("Tyres", year.filter { it.kind in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, Amber), Triple("Service", year.filter { it.kind == "service" }.sumOf { it.total ?: 0.0 }, Blue),
-            Triple("Other", year.filter { it.kind != "service" && it.kind !in TYRE_JOBS }.sumOf { it.total ?: 0.0 }, Soft), Triple("Electricity", energy, Green)).filter { it.second >= 1 })
-        if (log.isNotEmpty()) {
-            Section("Logbook")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("All", "Service", "Tyres", "Other").forEachIndexed { i, n ->
-                Chip(n, if (show == i) Amber else Soft, Modifier.selectable(show == i, role = androidx.compose.ui.semantics.Role.RadioButton) { show = i }, big = true) } }
+        if (set != null) { val before = log.filter { it.kind == "tyres" && it.date < set.date }.maxByOrNull { it.date }; val done = if (odo != null && set.odo != null) odo - set.odo else null; val last = if (before?.odo != null && set.odo != null) set.odo - before.odo else null
+            Sec(done?.let { "These tyres have done ${"%,d".format(Units.d(it.toDouble()).roundToInt())} ${Units.dU}" } ?: "These tyres are ${ageFmt(now - set.date)} old", listOfNotNull("Fitted ${dayFmt(set.date)}", set.note.takeIf { it.isNotBlank() }).joinToString(", ") + ".") {
+                if (done != null && done > 0 && last != null && last > 0) { val most = maxOf(done, last).toDouble(); HBar("This set", Units.df(done.toDouble(), 0), done / most, if (done > last) Amber else Green); HBar("The set before lasted", Units.df(last.toDouble(), 0), last / most, pal.off) } } }
+        if (log.isNotEmpty()) Sec("Logbook") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("All", "Service", "Tyres", "Other").forEachIndexed { i, n ->
+                Chip(n, if (show == i) Blue else Soft, Modifier.selectable(show == i, role = androidx.compose.ui.semantics.Role.RadioButton) { show = i }, big = true) } }
             val rows = log.filter { when (show) { 1 -> it.kind == "service"; 2 -> it.kind in TYRE_JOBS; 3 -> it.kind != "service" && it.kind !in TYRE_JOBS; else -> true } }
-            Panel { if (rows.isEmpty()) Note("Nothing of this kind yet.")
-                rows.forEachIndexed { i, e -> if (i > 0) Divider()
-                    Row2(e.label, listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.place.takeIf { it.isNotBlank() }, e.note.takeIf { it.isNotBlank() && e.kind != "service" }).joinToString(", "), rs(e.total)) { if (e.kind == "service") openId = e.id else editing = e } } }
+            Spacer(Modifier.height(10.dp)); if (rows.isEmpty()) Note("Nothing of this kind yet.")
+            rows.forEachIndexed { i, e -> if (i > 0) Divider()
+                Row2(e.label, listOfNotNull(dayFmt(e.date), e.odo?.let { "${km(it)} km" }, e.place.takeIf { it.isNotBlank() }, e.note.takeIf { it.isNotBlank() && e.kind != "service" }).joinToString(", "), rs(e.total)) { if (e.kind == "service") openId = e.id else editing = e } }
         }
     }
 }
 
-/** Where the money went in the last 12 months: what was logged, plus electricity for the recorded trips. */
+/** The next jobs as signs along a road, nearest the car first. (name, when, due soon) */
 @Composable
-private fun CostPanel(parts: List<Triple<String, Double, Color>>) {
-    if (parts.isEmpty()) return
-    val sum = parts.sumOf { it.second }
-    Panel("Last 12 months") {
-        Text("₹${rupees(sum)}", color = Ink, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium)
-        Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            parts.forEach { (_, v, c) -> Box(Modifier.weight((v / sum).toFloat().coerceAtLeast(.02f)).height(16.dp).clip(RoundedCornerShape(5.dp)).background(c)) }
-        }
-        parts.chunked(2).forEach { r -> Row { r.forEach { (n, v, c) -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(c)); Text("$n ₹${rupees(v)}", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp)) } }
-            if (r.size == 1) Spacer(Modifier.weight(1f)) } }
+private fun RoadAhead(jobs: List<Triple<String, String, Boolean>>) {
+    val ctx = LocalContext.current; val m = pen(); val still = LocalStill.current; val a = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { a.animateTo(1f, androidx.compose.animation.core.tween(1100, 200, androidx.compose.animation.core.FastOutSlowInEasing)) }
+    val top = remember { above(ctx.assets).asImageBitmap() }
+    Canvas(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp).height((jobs.size * 74 + 112).dp).semantics { contentDescription = jobs.joinToString { "${it.first}: ${it.second}" } }) {
+        val sway = 14.dp.toPx(); val cx = 48.dp.toPx(); val carH = 104.dp.toPx(); val step = 74.dp.toPx()
+        fun x(y: Float) = cx + sway * kotlin.math.sin((size.height - carH - y).coerceAtLeast(0f) / (step * 1.6f))
+        val road = androidx.compose.ui.graphics.Path().apply { moveTo(cx, size.height); var y = size.height; while (y > 0f) { y -= 6.dp.toPx(); lineTo(x(y), y) } }
+        drawPath(road, pal.off.copy(alpha = .5f), style = Stroke(56.dp.toPx()))
+        drawPath(road, Ink.copy(alpha = .35f), style = Stroke(2.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 10.dp.toPx()), -40.dp.toPx() * a.value)))
+        jobs.forEachIndexed { i, (name, due, soon) -> val k = ((a.value * (jobs.size + 1) - i) / 2).coerceIn(0f, 1f); if (k == 0f) return@forEachIndexed
+            val y = size.height - carH - step * (i + .5f); val c = if (soon) Amber else Blue; val px = x(y); val tx = 128.dp.toPx()
+            drawLine(c.copy(alpha = k), Offset(px + 9.dp.toPx(), y), Offset(px + (tx - 10.dp.toPx() - px) * k, y), 2.dp.toPx())
+            drawCircle(pal.hero, 11.dp.toPx() * k, Offset(px, y)); drawCircle(c, 8.dp.toPx() * k, Offset(px, y))
+            say(m, name, tx, y - 21.dp.toPx(), Ink.copy(alpha = k), 17, FontWeight.Bold); say(m, due, tx, y + 2.dp.toPx(), (if (soon) Amber.text else Soft).copy(alpha = k), 14) }
+        val h = 92.dp.toPx(); val w = h * top.width / top.height
+        drawImage(top, dstOffset = androidx.compose.ui.unit.IntOffset((cx - w / 2).toInt(), (size.height - h - 4.dp.toPx() + (1 - a.value) * 50.dp.toPx()).toInt()), dstSize = androidx.compose.ui.unit.IntSize(w.toInt(), h.toInt()), filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
     }
 }
 
@@ -380,11 +400,11 @@ private fun ordinal(n: Int) = if (n % 100 in 11..13) "th" else when (n % 10) { 1
 
 @Composable
 private fun Row2(title: String, sub: String, right: String, onClick: (() -> Unit)? = null) = Row(
-    Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(vertical = 2.dp),
+    Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f)) { Text(title, color = Ink, fontSize = 15.sp); if (sub.isNotEmpty()) Note(sub) }
-    Text(right, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(start = 12.dp))
+    Text(right, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
 }
 
 @Composable
@@ -394,7 +414,7 @@ private fun rs(v: Double?) = v?.let { "₹" + rupees(it) } ?: "–"
 
 @Composable
 private fun ServiceVisit(e: LogEntry, back: () -> Unit, edit: () -> Unit) = Screen(cover = true) {
-    TextButton(back) { Text("‹ Maintenance", color = Ink, fontSize = 16.sp) }
+    TextButton(back) { Text("‹ Upkeep", color = Ink, fontSize = 16.sp) }
     Header(e.label, listOfNotNull(SimpleDateFormat("EEE d MMM yyyy", Locale.getDefault()).format(Date(e.date)), e.place.takeIf { it.isNotBlank() }).joinToString(" · "))
     Panel { Row {
         Stat("Total", rs(e.total), "", Modifier.weight(1f), big = true)
@@ -624,7 +644,7 @@ private fun TrendChart(pts: List<Pair<Long, Double>>, from: Long, to: Long, limi
         fun x(t: Long) = left + (size.width - left) * ((t - from).toFloat() / (to - from))
         val step = if (yt.size > 1) yt[1] - yt[0] else 1.0
         yt.forEach { v ->
-            drawLine(if (v == lo) Color(0xFF555555) else Edge, Offset(left, y(v)), Offset(size.width, y(v)), 1.5f)
+            drawLine(if (v == lo) pal.off else Edge, Offset(left, y(v)), Offset(size.width, y(v)), 1.5f)
             val s = if (step >= 1) v.roundToInt().toString() else "%.1f".format(v)
             drawContext.canvas.nativeCanvas.drawText(s, left - 6.dp.toPx() - paint.measureText(s), y(v) + 4.dp.toPx(), paint)
         }
@@ -692,7 +712,7 @@ fun SpeedBars(per: List<Double>, km: DoubleArray, fullKwh: Double, faintUnder: D
             drawLine(Edge, Offset(left, y(v)), Offset(size.width, y(v)), 1.5f)
             val s = v.roundToInt().toString(); drawContext.canvas.nativeCanvas.drawText(s, left - 6.dp.toPx() - dim.measureText(s), y(v) + 4.dp.toPx(), dim)
         }
-        drawLine(Color(0xFF555555), Offset(left, base), Offset(size.width, base), 2f)
+        drawLine(pal.off, Offset(left, base), Offset(size.width, base), 2f)
         fun center(s: String, cx: Float, yy: Float, p: Paint) = drawContext.canvas.nativeCanvas.drawText(s, cx - p.measureText(s) / 2, yy, p)
         per.forEachIndexed { i, v ->
             val cx = left + col * (i + .5f); val w = col * .72f

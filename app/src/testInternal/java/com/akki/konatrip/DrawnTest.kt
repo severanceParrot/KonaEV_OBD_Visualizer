@@ -90,6 +90,14 @@ class DrawnTest {
         val b = Bitmap.createBitmap(1055, 505, Bitmap.Config.ARGB_8888); val art = CarArt(ctx.assets, wait = true); var t = 0f; while (t < 9f) { if (t in 6f..6.05f) art.tap(); art.draw(Canvas(b), Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, d, true, now = 51.0 to 52.0); t += .1f }
         File("build/outputs/drawn/tiago/xray.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     } finally { Cars.choose(ctx, CarModel.KONA39); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() } } // no screen here passes the change on; the next screen test would wait for it for ever
+    /** A destination, a door open, the regen level and a colour of your own, on both cars. */
+    @Test fun going() { try { for (m in listOf(CarModel.KONA39, CarModel.TIAGO24)) { Cars.choose(ctx, m); Coat.set(ctx, if (m == CarModel.KONA39) 0x1F4FA8 else 0xB3202A); val n = m.short.lowercase()
+        val c = car.copy(socDisplay = 41.0, regenLevel = 2, doors = List(6) { it == 1 }); val goal = Goal("Airport", 34.0, 60.0, List(100) { 13.0 + it * .003 to 77.6 }, emptyList())
+        fun d(open: Boolean, kw: Double) = CarFacts.of(Snap(c, LiveState(running = true, recording = true, car = c.copy(current = kw / .341, doors = if (open) c.doors else null), trip = trips[0], kmh = 52.0, at = 13.03 to 77.6), trips, null, goal = goal), .9, CarFacts.bars(log, 10.0), false, logged)
+        shot("going/$n-power", CarArt.COCKPIT, d(false, -30.0), 1055, 505, dark = true, bar = 126); shot("going/$n-tyres", CarArt.TYRES, d(true, 9.0), 1055, 505, bar = 126); shot("going/$n-classic", CarArt.CLASSIC, d(false, 9.0), 1055, 505)
+        val b = Bitmap.createBitmap(1055, 631, Bitmap.Config.ARGB_8888); val art = CarArt(ctx.assets, wait = true); var t = 0f; while (t < 9f) { art.draw(Canvas(b), Rect(0, 0, 1055, 505), t, CarArt.DRIVE, CarArt.DRIVE, 9f, 1, 6, d(false, 20.0), false, now = 20.0 to 52.0); t += .1f }
+        File("build/outputs/drawn/going/$n-drive.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; Coat.set(ctx, null) }
+    } finally { Coat.set(ctx, null); Cars.choose(ctx, CarModel.KONA39); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() } }
     @Test fun night() { (0..5).forEach { shot("night$it", it, drive, dark = true) } }
     /** The Kona's own shape, as photographed on 2026-12-29: nothing may be drawn under Android Auto's page buttons, but for the scenery of Drive and Charging. */
     @Test fun kona() { (0..5).forEach { shot("kona$it", it, drive, 1055, 505, dark = true) }; shot("kona6", CarArt.CHARGE, charging(true), 1055, 505, dark = true); shot("kona7", CarArt.DRIVE, brake, 1055, 505); shot("kona8", CarArt.COCKPIT, brake, 1055, 505)

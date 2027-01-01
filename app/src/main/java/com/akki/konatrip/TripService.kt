@@ -23,6 +23,7 @@ data class LiveState(
     val car: CarData = CarData(),
     val trip: TripSummary? = null,
     val kmh: Double? = null,
+    val at: Pair<Double, Double>? = null, // where the car is, lat and lon
     val charge: ChargeSession? = null, // set while the car is charging and the phone is watching
 )
 
@@ -110,12 +111,13 @@ class TripService : Service() {
         var lastOk = 0L
         var lastDump = 0L
         var lastSave = 0L
-        var n = 0
+        var n = 0; var e = 0; val mute = HashMap<String, Int>()
         val raws = linkedMapOf<String, String>()
         var notes = "" // how connecting went, for the shared debug data
         fun dump() = TripStore.dumpRaw(this, mapOf("connection" to notes) + raws)
         fun status(s: String) { live.value = live.value.copy(running = true, status = s, recording = trip != null) }
         var slowAt = 0L; var sampleAt = 0L
+        var pairAt = 0L; var pairKw = 0.0 // a Tata's two ends of the cells: when they were read, and under what power
         var lastMove = 0L
         var parked = false // trip closed because the car stood still; wait for it to move before a new one
         var prevSample: Sample? = null
@@ -141,6 +143,12 @@ class TripService : Service() {
                         val now = System.currentTimeMillis()
                         endChargeIfStale(now)
                         var ok = false; var refused = false; var some = false
+                        fun slow(q: Req): Boolean {
+                            fun ask(q: Req): ByteArray? { val (raw, r) = elm.query(q); raws["${q.hdr} ${q.pid}"] = raw.trim(); if (r == null && Elm.parse(raw)?.firstOrNull() == 0x7F.toByte()) refused = true; return r }
+                            if (q.pid == "223415") { val p = Tata.cells(::ask) ?: return false
+                                car = car.copy(cellMinV = p.first, cellMaxV = p.second); pairAt = System.currentTimeMillis(); pairKw = n(car.powerKw); Cars.paired(this); return true }
+                            val r = ask(q) ?: return false; return runCatching { car = obd.apply(car, q.pid, r) }.isSuccess
+                        }
                         car = car.copy(current = null) // never pair a fresh voltage with an old current
                         for (q in obd.fast) {
                             val (raw, r) = elm.query(q)
@@ -152,10 +160,7 @@ class TripService : Service() {
                             // Ids differ between Tatas: before calling the car off, see whether any other reading comes back
                             for (q in obd.slow) {
                                 if (!running) break
-                                val (raw, r) = elm.query(q)
-                                raws["${q.hdr} ${q.pid}"] = raw.trim()
-                                if (r != null && runCatching { car = obd.apply(car, q.pid, r) }.isSuccess) some = true
-                                else if (Elm.parse(raw)?.firstOrNull() == 0x7F.toByte()) refused = true
+                                if (slow(q)) some = true
                             }
                             if (!some && !refused && !probed) { probed = true; notes += "\n" + elm.probe(); lastDump = 0 }
                             live.value = live.value.copy(car = car)
@@ -164,30 +169,33 @@ class TripService : Service() {
                             // Power is what moves; temperatures, tyres and cells can wait, longer still in a launch or hard stop
                             if (now - slowAt >= if (abs(n(car.powerKw)) > 25) 2_000 else 400) {
                                 slowAt = now
-                                val q = obd.slow[n++ % obd.slow.size]
-                                val (raw2, r2) = elm.query(q)
-                                raws["${q.hdr} ${q.pid}"] = raw2.trim()
-                                if (r2 != null) runCatching { car = obd.apply(car, q.pid, r2) }
+                                val more = obd.extra.filter { (mute[it.pid] ?: 0) < 3 }
+                                if (e++ % 3 == 2 && more.isNotEmpty()) { val q = obd.extra[e / 3 % obd.extra.size]; if (q in more) mute[q.pid] = if (slow(q)) 0 else (mute[q.pid] ?: 0) + 1 }
+                                else { slow(if (obd.rare.isNotEmpty() && n % 20 == 19) obd.rare[n / 20 % obd.rare.size] else obd.slow[n % obd.slow.size]); n++ }
                             }
                             lastOk = now
                             val l = loc?.takeIf { now - it.time < 5000 && it.accuracy < 30 }
+                            val here = l?.let { it.latitude to it.longitude }
                             val kmh = l?.takeIf { it.hasSpeed() }?.speed?.times(3.6)?.toDouble()
                             // The trip log keeps its three or four rows a second, however fast the car answers
                             if (now - sampleAt < 250) { live.value = live.value.copy(car = car); continue }
                             sampleAt = now
                             val cells = car.cells.filterNotNull()
+                            // a Tata's pair stands for as long as the power stays near what it was read under
+                            val both = Cars.now.sendsAll || (now - pairAt < 30_000 && abs(n(car.powerKw) - pairKw) < 5)
                             val sample = Sample(
                                 now, l?.latitude ?: Double.NaN, l?.longitude ?: Double.NaN,
                                 l?.let { mslAltitude(it) } ?: Double.NaN, kmh ?: Double.NaN,
                                 n(car.socDisplay ?: car.socBms), n(car.powerKw), n(car.battMaxC), n(car.cedKwh),
                                 n(car.cecKwh), n(car.outdoorC), n(car.voltage), n(car.current), n(car.battMinC),
                                 // live per-cell min/max from 220101; fall back to the last full cell scan
-                                n(car.cellMinV ?: cells.minOrNull()), n(car.cellMaxV ?: cells.maxOrNull()),
+                                n((car.cellMinV ?: cells.minOrNull()).takeIf { both }), n((car.cellMaxV ?: cells.maxOrNull()).takeIf { both }),
                                 n(car.inletC), n(car.auxV), n(car.socBms), n(car.maxRegenKw), n(car.maxPowerKw),
                                 n(car.indoorC), n(car.odoKm),
                                 car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { if (it.first.isNaN()) Double.NaN else it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
                             )
                             val moved = moving(sample, prevSample)
+                            if (here != null) Goals.follow(this, here)
                             prevSample = sample
                             if (moved) { lastMove = now; parked = false }
                             // Car switched off but the battery computer keeps answering: nothing draws power and
@@ -214,15 +222,15 @@ class TripService : Service() {
                                 trip?.finish(); trip = null; parked = true
                             }
                             if (parked) {
-                                live.value = LiveState(true, if (chg != null) "Charging" else "Car parked", false, car, null, kmh, chg)
+                                live.value = LiveState(true, if (chg != null) "Charging" else "Car parked", false, car, null, kmh, here, chg)
                             } else {
                                 if (trip == null) lastMove = now
                                 val t = trip ?: TripWriter(this, now).also { trip = it }
                                 t.add(sample)
-                                live.value = LiveState(true, "Recording trip", true, car, t.summary(), kmh)
+                                live.value = LiveState(true, "Recording trip", true, car, t.summary(), kmh, here)
                             }
                         } else {
-                            closeTripIfStale(now)
+                            closeTripIfStale(now); car = car.copy(regenLevel = null, doors = null); live.value = live.value.copy(car = car)
                             status(if (trip != null) "Car not answering…" else if (some) "Connected, but the car doesn't send its power. Share debug data in Settings" else if (refused) "The car answers but keeps its readings back. Share debug data in Settings" else "Adapter connected, but the car doesn't answer. Is it switched on?")
                             nap(2000)
                         }
@@ -235,6 +243,7 @@ class TripService : Service() {
                 }
             } catch (e: Exception) {
                 if (!running) break
+                car = car.copy(regenLevel = null, doors = null); live.value = live.value.copy(car = car)
                 closeTripIfStale(System.currentTimeMillis())
                 endChargeIfStale(System.currentTimeMillis())
                 val bt = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter

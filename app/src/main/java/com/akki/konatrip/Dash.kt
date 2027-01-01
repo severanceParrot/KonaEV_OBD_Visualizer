@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 /** Everything a dashboard reads from: the car (live, or last known), trips and the run since the last full charge. */
 class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, val tally: Tally?,
-           val now: Long = System.currentTimeMillis(), val tariff: Double = 8.0) {
+           val now: Long = System.currentTimeMillis(), val tariff: Double = 8.0, val goal: Goal? = null) {
     val soc get() = car.socDisplay ?: car.socBms
     /** Your recent driving, moved by today's temperature and how this trip is going. Same everywhere range is shown. */
     val prediction = predict(trips, live.trip?.takeIf { live.recording }, car.outdoorC)
@@ -13,6 +13,10 @@ class Snap(val car: CarData, val live: LiveState, val trips: List<TripSummary>, 
     /** What moved the range most, e.g. "Faster driving −9 km"; null when it's about your usual. */
     val rangeWhy get() = soc?.let { prediction.why(kwhLeft(it, car.soh)) }
     val rangeKm get() = soc?.let { kwhLeft(it, car.soh) / per100 * 100 }
+    /** What is left where you are going; null without a destination. */
+    val arrival by lazy { arrival(goal) }
+    /** Doors standing open, as far as the car says and only while it is answering. */
+    val open get() = if (live.running) live.car.open(live.kmh) else emptyList()
     /** This trip while recording, else the last one. */
     val trip get() = live.trip?.takeIf { live.recording } ?: trips.firstOrNull()
     val ready get() = live.running && live.car.socBms != null
