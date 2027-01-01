@@ -145,8 +145,8 @@ fun TripsScreen(live: LiveState, car: CarData = CarStore.load(LocalContext.curre
             if (ch.isNotEmpty()) Sec("What changes your range", "On a full battery, against your usual ${Units.df(full / usual * 100, 0)}. From your own drives.") { Diverge(ch.map { (n, v) -> Triple(n, v, "${if (v < 0) "−" else "+"}${Units.d(abs(v)).roundToInt()} ${Units.dU}") }); Spacer(Modifier.height(8.dp)); Go("See it drive by drive", false) { view = 2 } }
             else Sec("What changes your range", "Appears after about 40 km in different weather, speeds and traffic.") { Go("See it drive by drive", false) { view = 2 } }
             val n = SPEED_BANDS.size; val k = DoubleArray(n) { i -> stats.sumOf { it.second.km[i] } }; val e = DoubleArray(n) { i -> stats.sumOf { it.second.kwh[i] } }
-            val far = List(n) { i -> if (k[i] >= 3 && e[i] > 0) Units.d(full / (e[i] / k[i])) else Double.NaN }; val best = far.indices.filter { !far[it].isNaN() && k[it] >= 10 }.maxByOrNull { far[it] }
-            if (far.count { !it.isNaN() } >= 2) Sec(best?.let { "Your car likes ${speedName(it)} ${Units.sU}" } ?: "How far at each speed", "${if (Units.mi) "Miles" else "Kilometres"} on a full battery at each speed, in ${Units.sU}.") {
+            val far = List(n) { i -> if (k[i] >= 10 && e[i] > 0) Units.d(full / (e[i] / k[i])) else Double.NaN }; val best = far.indices.filter { !far[it].isNaN() }.maxByOrNull { far[it] }
+            if (far.count { !it.isNaN() } >= 2) Sec(best?.let { "Your car likes ${speedName(it)} ${Units.sU}" } ?: "How far at each speed", "${if (Units.mi) "Miles" else "Kilometres"} on a full battery, by your average speed between stops in ${Units.sU}. Short waits are included.") {
                 Cols(far.indices.filter { !far[it].isNaN() }.map { i -> Col(speedName(i).replace(" to ", "–"), listOf(far[i] to if (i == best) Green else pal.off), f(far[i], 0), if (i == best) Green.text else Ink) }, 150.dp, "Range at each speed") }
         }
         Sec("Your drives", "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total.") { val most = trips.take(12).maxOf { it.km }

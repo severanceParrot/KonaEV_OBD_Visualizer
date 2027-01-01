@@ -166,7 +166,7 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
     operator fun get(name: String) = more[MORE.indexOf(name)]
     /** [name] for each tenth of the battery, 0 = under 10 %. */
     fun tenths(name: String) = MORE.indexOf("${name}0").let { more.sliceArray(it until it + 10) }
-    fun line() = "v4,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
+    fun line() = "v5,$id,$spreadMv,$auxOn," + (km + kwh + more).joinToString(",")
 
     companion object {
         val MORE = listOf("psi", "psiEnd", "tyreC", "inC", "battC") + USES + listOf("battTop", "allowHigh", "allowLow", "sagVA", "sagAA") +
@@ -174,20 +174,13 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
 
         fun parse(l: String): TripStats? {
             val n = SPEED_BANDS.size
-            val v = l.trim().split(','); if (v.firstOrNull() != "v4" || v.size != 4 + 2 * n + MORE.size) return null
+            val v = l.trim().split(','); if (v.firstOrNull() != "v5" || v.size != 4 + 2 * n + MORE.size) return null
             fun some(from: Int, k: Int) = DoubleArray(k) { v[from + it].toDouble() }
             return TripStats(v[1].toLong(), v[2].toDouble(), v[3].toDouble(), some(4, n), some(4 + n, n), some(4 + 2 * n, MORE.size))
         }
 
         fun of(id: Long, s: List<Sample>): TripStats {
-            val n = SPEED_BANDS.size; val km = DoubleArray(n); val kwh = DoubleArray(n)
-            s.zipWithNext { a, b ->
-                val dt = (b.t - a.t) / 3_600_000.0; val v = (a.kmh + b.kmh) / 2
-                // standing still isn't driving at any speed, so it's left out (AC while parked would swamp 0–20)
-                if (dt <= 0 || dt > 5.0 / 3600 || v.isNaN() || v < 3 || b.kw.isNaN()) return@zipWithNext
-                val i = SPEED_BANDS.indexOfLast { v >= it }
-                km[i] += v * dt; kwh[i] += b.kw * dt
-            }
+            val (km, kwh) = bySpeed(s)
             val end = s.lastOrNull { !it.cellMin.isNaN() && !it.cellMax.isNaN() }
             fun mean(f: (Sample) -> Double) = s.map(f).filter { !it.isNaN() }.average()
             val uses = energyUses(s, summarize(id, s)).orEmpty().associate { it.name to it.kwh }
@@ -195,6 +188,26 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
                 s.firstOrNull { !it.auxV.isNaN() }?.auxV ?: Double.NaN, km, kwh,
                 (listOf(startPsi(s)?.average() ?: Double.NaN, s.lastOrNull { !it.psi.isNaN() }?.psi ?: Double.NaN,
                     mean { it.tt.average() }, mean { it.inC }, mean { it.battC }) + USES.map { uses[it] ?: Double.NaN } + byCharge(s)).toDoubleArray())
+        }
+
+        /**
+         * Km and kWh per speed band. Each stretch from stop to stop counts whole, at its average speed while moving: second by second, pulling away
+         * is paid for in the slow bands and the faster ones coast on it, which once made 40 to 60 km/h look like 830 km on a battery.
+         * A wait of up to 3 minutes belongs to the stretch before it; longer is parked. ponytail: net height isn't taken out, so a band needs some km to mean much.
+         */
+        private fun bySpeed(s: List<Sample>): Pair<DoubleArray, DoubleArray> {
+            val km = DoubleArray(SPEED_BANDS.size); val kwh = DoubleArray(SPEED_BANDS.size)
+            var d = 0.0; var e = 0.0; var h = 0.0; var waitH = 0.0; var waitE = 0.0
+            fun close() { if (d > 0) { val i = SPEED_BANDS.indexOfLast { d / h >= it }; km[i] += d; kwh[i] += e }; d = 0.0; e = 0.0; h = 0.0 }
+            s.zipWithNext { a, b ->
+                val dt = (b.t - a.t) / 3_600_000.0; val v = (a.kmh + b.kmh) / 2
+                if (dt <= 0 || dt > 5.0 / 3600 || v.isNaN() || b.kw.isNaN()) return@zipWithNext
+                if (v < 3) { waitH += dt; waitE += b.kw * dt; return@zipWithNext }
+                if (waitH > 0) { if (d > 0 && waitH <= .05) e += waitE; waitH = 0.0; waitE = 0.0; if (d >= .3) close() } // shorter hops in a queue stay together
+                if (d >= 5) close() // a long road without a stop
+                d += v * dt; e += b.kw * dt; h += dt
+            }
+            close(); return km to kwh
         }
 
         /** How the battery did at each level: the last part of [MORE]. */
@@ -689,9 +702,9 @@ fun SpeedEfficiency(trips: List<TripSummary>, soh: Double?) {
         if (per.all { it.isNaN() }) { Note(if (temp == 0) "Appears after your first trip with GPS speed." else "No trips at these temperatures yet."); return@Panel }
         SpeedBars(per, km, kwhLeft(100.0, soh))
         val best = per.indices.filter { km[it] >= 10 && !per[it].isNaN() }.minByOrNull { per[it] }
-        Note("Speed in km/h. Under each band: full-charge range in km, then km driven at that speed. " +
+        Note("By average speed between stops, in km/h. Under each band: full-charge range in km, then km driven. " +
             (best?.let { "Your most efficient speed is ${bandName(it)} km/h. " } ?: "") +
-            "Faded bars have under 10 km behind them. Time standing still isn't counted.")
+            "Faded bars have under 10 km behind them. Waits of up to 3 minutes are included.")
     }
 }
 
@@ -723,7 +736,7 @@ fun SpeedBars(per: List<Double>, km: DoubleArray, fullKwh: Double, faintUnder: D
                 center(f(v), cx, y(v) - 6.dp.toPx(), if (faint) dim else ink)
             }
             center(bandName(i), cx, base + 16.dp.toPx(), dim)
-            center(if (v.isNaN() || v <= 0) "–" else "${(fullKwh / v * 100).roundToInt()}", cx, base + 38.dp.toPx(), if (faint) dim else ink)
+            center(if (v.isNaN() || v <= 0 || km[i] < 3) "–" else "${(fullKwh / v * 100).roundToInt()}", cx, base + 38.dp.toPx(), if (faint) dim else ink)
             center(if (km[i] < .1) "–" else f(km[i], if (faintUnder < 1) 1 else 0), cx, base + 56.dp.toPx(), dim)
         }
     }
