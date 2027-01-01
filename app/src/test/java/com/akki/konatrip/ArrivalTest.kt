@@ -48,6 +48,12 @@ class ArrivalTest {
         (1..8).forEach { Goals.remember(ctx, Triple("p$it", 1.0, it.toDouble())) }; Goals.remember(ctx, Triple("p5", 1.0, 5.0)); assertEquals(listOf("p5", "p8", "p7", "p6", "p4", "p3"), Goals.recent(ctx).map { it.first })
     }
 
+    @Test fun suggestions() {
+        val l = Goals.parsePlaces(JSONObject("""{"features":[{"properties":{"name":"City Mall","street":"Ring Road","housenumber":"3","district":"Old Town","city":"Mysuru","state":"Karnataka"},"geometry":{"coordinates":[76.65,12.30]}},
+            {"properties":{"name":"Mysuru","state":"Karnataka","country":"India"},"geometry":{"coordinates":[76.6,12.3]}},{"properties":{"street":"Ring Road","city":"Mysuru"},"geometry":{"coordinates":[76.6,12.3]}},{"properties":{"country":"India"},"geometry":{"coordinates":[0,0]}}]}"""))
+        assertEquals(listOf("City Mall, 3 Ring Road, Old Town, Mysuru, Karnataka", "Mysuru, Karnataka", "Ring Road, Mysuru"), l.map { it.first }); assertEquals(12.30, l[0].second, 0.0); assertEquals(76.65, l[0].third, 0.0)
+    }
+
     @Test fun doors() {
         fun kona(s: String) = Kona.apply(CarData(), "22BC03", Elm.parse("$s\r\r>")!!).open(0.0)
         assertEquals(emptyList<Int>(), kona("62BC03FDEE7C730A600000")); assertEquals(listOf(1), kona("62BC03FDEE7C732A600000")); assertEquals(listOf(0, 5), kona("62BC03FDEE7C730B610000"))

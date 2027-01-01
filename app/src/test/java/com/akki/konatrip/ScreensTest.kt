@@ -240,6 +240,28 @@ class ScreensTest {
                 // a page is only laid out here when its picture is taken
                 repeat(4) { idle(12); com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/moving_${p.name.lowercase()}.png") } } } }
 
+    /** The opening's order: lit, apart, landed in the battery. Before and after it, nothing on Home may wait for it. */
+    @Test fun openingOrder() { val o = Opening(); assertEquals(true, o.landed)
+        o.start(androidx.compose.ui.geometry.Offset.Zero, 288f, 5000f); assertEquals("a late start still shows the coming apart", 900f, o.t); assertEquals(0f, o.part(0f, 800f))
+        o.t = 899f; assertEquals(false, o.parting || o.landed); o.t = 1300f; assertEquals(true, o.parting && !o.landed); assertEquals(.5f, o.part(0f, 800f)); o.t = 1700f; assertEquals(true, o.landed)
+        o.t = 100f; o.end(); assertEquals("a tap skips it", true, o.landed) }
+
+    /** The app opening, from the moment Android's own opening screen hands over, and the icons. Run it on its own, as [appMoving]. */
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-night-xxhdpi")
+    fun opening() { val ctx = withTrip(); org.robolectric.Shadows.shadowOf(ctx as android.app.Application).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        val d = ctx.resources.displayMetrics.density; val o = Opening()
+        listOf(R.drawable.ic_launcher_fg, R.drawable.ic_launcher_mono, R.drawable.mark_opening).forEach { id ->
+            val b = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); c.drawColor(0xFF171B20.toInt())
+            ctx.getDrawable(id)!!.apply { setBounds(0, 0, 432, 432); draw(c) }
+            java.io.File("build/outputs/roborazzi/icon_${ctx.resources.getResourceEntryName(id)}.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+        androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { sc -> org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+            fun idle(ms: Long) = repeat((ms / 50).toInt()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(15) }
+            sc.onActivity { a -> a.setContent { KonaTheme { App(opening = o) } } }; idle(300)
+            com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/opening_00.png")
+            sc.onActivity { a -> val v = a.window.decorView; o.start(androidx.compose.ui.geometry.Offset(v.width / 2f, v.height / 2f), 288 * d, 300f) }
+            for (i in 1..20) { idle(100); com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/opening_${"%02d".format(i)}_${o.t.toInt()}.png") }
+            if (o.t > 300f) assertEquals(false, o.playing) } } // the clock ran
+
     private fun withTrip(): android.content.Context {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         CarStore.save(ctx, car.copy(socDisplay = 40.0)); CarStore.save(ctx, car.copy(socDisplay = 90.0))

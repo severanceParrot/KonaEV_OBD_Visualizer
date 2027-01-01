@@ -13,12 +13,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,8 +41,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -135,7 +143,15 @@ object Goals {
         return l.map { Triple(it.getAddressLine(0) ?: it.featureName ?: text, it.latitude, it.longitude) }.distinctBy { it.first }
     }
 
-    private fun get(u: String): JSONObject { val h = URL(u).openConnection() as HttpURLConnection; h.connectTimeout = 10_000; h.readTimeout = 15_000; h.setRequestProperty("User-Agent", "KonaTrips/Android")
+    /** Places that could be meant while [text] is still being typed, from Photon's free search. Only roughly where you are goes along. ponytail: meant for occasional use, so run our own Photon or pay for a service before the app goes public. */
+    fun suggest(text: String, near: Pair<Double, Double>?) = parsePlaces(get("https://photon.komoot.io/api?q=${java.net.URLEncoder.encode(text, "UTF-8")}&limit=5&lang=en" + near?.let { (a, b) -> "&lat=%.1f&lon=%.1f".format(Locale.US, a, b) }.orEmpty()))
+    /** Photon's answer as (name, then area and town; lat; lon). */
+    fun parsePlaces(o: JSONObject): List<Triple<String, Double, Double>> { val a = o.getJSONArray("features")
+        return List(a.length()) { a.getJSONObject(it) }.mapNotNull { f -> val p = f.getJSONObject("properties"); val at = f.getJSONObject("geometry").getJSONArray("coordinates"); fun s(k: String) = p.optString(k).ifBlank { null }
+            val street = s("street")?.let { listOfNotNull(s("housenumber"), it).joinToString(" ") }; val name = (s("name") ?: street)?.replace(',', ' ') ?: return@mapNotNull null
+            Triple((listOf(name) + listOfNotNull(street, s("district") ?: s("locality"), s("city") ?: s("county"), s("state")).filter { it != name }.distinct()).joinToString(", "), at.getDouble(1), at.getDouble(0)) }.distinctBy { it.first } }
+
+    private fun get(u: String): JSONObject { val h = URL(u).openConnection() as HttpURLConnection; h.connectTimeout = 10_000; h.readTimeout = 15_000; h.setRequestProperty("User-Agent", "Voltbook/Android")
         try { if (h.responseCode != 200) throw IOException("${h.responseCode}"); return JSONObject(h.inputStream.use { it.readBytes().decodeToString() }) } finally { h.disconnect() } }
     private fun n(v: Double) = "%.5f".format(Locale.US, v)
 
@@ -151,6 +167,9 @@ object Goals {
         val r = o.getJSONArray("routes").getJSONObject(0); val p = r.getJSONObject("geometry").getJSONArray("coordinates"); if (p.length() < 2) return null
         return Triple(r.getDouble("distance") / 1000, r.getDouble("duration") / 60, Goal.even(List(p.length()) { p.getJSONArray(it).let { q -> q.getDouble(1) to q.getDouble(0) } }, 100))
     }
+
+    /** Where the phone last was, however long ago: near enough to put places around you first. */
+    fun near(c: Context): Pair<Double, Double>? = TripService.live.value.at ?: try { c.getSystemService(LocationManager::class.java).let { m -> m.getProviders(true).mapNotNull { m.getLastKnownLocation(it) } }.maxByOrNull { it.time }?.let { it.latitude to it.longitude } } catch (_: SecurityException) { null }
 
     /** Where the phone is: what it last knew if that is fresh, or else a new fix within 12 s. Null without permission or signal. */
     suspend fun here(c: Context): Pair<Double, Double>? {
@@ -178,13 +197,14 @@ object Goals {
 fun Snap.arrival(g: Goal?): Arrival? = if (g == null || soc == null) null else arrive(g, live.at?.let { g.along(it.first, it.second).first } ?: 0.0, soc!!, car.soh, per100, trips)
 
 /** Where to, and what is left when you get there. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Destination(s: Snap, facts: Facts?) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val g = Goals.now(ctx); val a = s.arrival
     var text by rememberSaveable { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }; var wrong by remember { mutableStateOf<String?>(null) }; var found by remember { mutableStateOf<List<Triple<String, Double, Double>>>(emptyList()) }
     fun run(f: suspend () -> Unit) { if (busy) return; busy = true; wrong = null; scope.launch { try { f() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; wrong = if (e.message == "no road") "No road found to there." else "Couldn't reach the map service. Check the internet and try again." } finally { busy = false } } }
     fun go(p: Triple<String, Double, Double>) = run {
-        val me = withContext(Dispatchers.IO) { Goals.here(ctx) }; if (me == null) { wrong = "The phone doesn't know where it is yet. Turn on location, allow it for Kona Trips, and try again."; return@run }
+        val me = withContext(Dispatchers.IO) { Goals.here(ctx) }; if (me == null) { wrong = "The phone doesn't know where it is yet. Turn on location, allow it for Voltbook, and try again."; return@run }
         val n = withContext(Dispatchers.IO) { Goals.route(p.first.substringBefore(',').ifBlank { p.first }, me, p.second to p.third) }
         if (n.km < .3) { wrong = "You are already there."; return@run }; Goals.remember(ctx, p); Goals.set(ctx, n); found = emptyList(); text = ""
     }
@@ -205,15 +225,31 @@ fun Destination(s: Snap, facts: Facts?) {
         }
     } else Sec("Where to?", "See what's left in the battery when you get there.") {
         fun search() { if (text.isNotBlank()) run { val l = withContext(Dispatchers.IO) { Goals.find(ctx, text.trim(), Goals.here(ctx)) }; if (l.isEmpty()) wrong = "Nothing found. Add the area or the town." else found = l } }
+        var hints by remember { mutableStateOf<List<Triple<String, Double, Double>>>(emptyList()) }; var mute by remember { mutableStateOf(false) }; val view = remember { BringIntoViewRequester() }
+        LaunchedEffect(text) { val q = text.trim(); mute = false; if (q.length < 3 || q.none(Char::isLetter)) { hints = emptyList(); return@LaunchedEffect }
+            delay(500) // once you pause, not for every letter
+            try { hints = withContext(Dispatchers.IO) { Goals.suggest(q, Goals.near(ctx)) } } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; hints = emptyList(); mute = true } }
+        LaunchedEffect(hints) { if (hints.isNotEmpty()) { delay(50); view.bringIntoView() } } // out from under the keyboard
+        Column(Modifier.bringIntoViewRequester(view)) {
         OutlinedTextField(text, { text = it; found = emptyList(); wrong = null }, Modifier.fillMaxWidth(), label = { androidx.compose.material3.Text("Place or address") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }))
+        if (found.isEmpty() && !busy) Places(hints, ::go)
+        }
+        if (mute && found.isEmpty() && !busy) { Spacer(Modifier.height(8.dp)); Note("Suggestions aren't loading. Type the whole name and press Work it out.") }
         Spacer(Modifier.height(10.dp))
         if (found.isEmpty()) Go(if (busy) "Looking…" else "Work it out") { search() }
         else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Note(if (busy) "Working out the way…" else "Which one?"); found.forEach { p -> Go(p.first, false) { go(p) } } }
         wrong?.let { Spacer(Modifier.height(8.dp)); Note(it) }
         val old = remember { Goals.recent(ctx) }; if (old.isNotEmpty() && found.isEmpty()) Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { old.forEach { p -> Chip(p.first.substringBefore(','), Blue, Modifier.press("Go to ${p.first}") { go(p) }, big = true) } }
-        Spacer(Modifier.height(10.dp)); Note("Your position and the place go to OpenStreetMap's route service to find the road, points along it to Open-Meteo for the hills, and what you type to Google's place search.")
+        Spacer(Modifier.height(10.dp)); Note("Your position and the place go to OpenStreetMap's route service to find the road, points along it to Open-Meteo for the hills, and what you type to Photon for suggestions and to Google's place search.")
     }
 }
+
+/** Places to pick from, each with where it is under its name. */
+@Composable
+fun Places(l: List<Triple<String, Double, Double>>, pick: (Triple<String, Double, Double>) -> Unit) = l.forEach { p ->
+    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).press("Go to ${p.first}") { pick(p) }.padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.Center) {
+        Text(p.first.substringBefore(','), color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        p.first.substringAfter(", ", "").let { if (it.isNotEmpty()) Text(it, color = Dim, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } } }
 
 /** The battery falling along the way, over the hills it crosses. */
 @Composable

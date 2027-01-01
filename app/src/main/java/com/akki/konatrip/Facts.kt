@@ -178,5 +178,5 @@ fun batteryReport(f: Facts, car: CarData, savedAt: Long): String = buildString {
     if (f.rests.isNotEmpty()) appendLine("Charge lost parked, % a day: " + f.rests.joinToString { f(it.perDay) })
     f.aux.lastOrNull()?.let { appendLine("12 V battery at switch-on: ${f(it.second)} V") }
     f.lastFull?.let { appendLine("Last charge to full: ${dayFmt(it)}") }
-    appendLine(); append("Read over the car's OBD port by Kona Trips.")
+    appendLine(); append("Read over the car's OBD port by Voltbook.")
 }

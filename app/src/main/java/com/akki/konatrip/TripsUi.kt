@@ -92,7 +92,7 @@ fun hm(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(
 
 /** This week against the last, what moves your range, the speeds your car likes, and every drive. */
 @Composable
-fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
+fun TripsScreen(live: LiveState, car: CarData = CarStore.load(LocalContext.current), startView: Int = 0, startKind: Int = 1, open: (TripSummary) -> Unit) {
     val ctx = LocalContext.current
     val trips = remember(live.recording) { TripStore.list(ctx) }
     val usual = remember(trips) { allPer100(trips) }
@@ -137,6 +137,7 @@ fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (
                 Cols(w.map { x -> Col(x.name, x.now.sortedBy { it.start }.map { it.km to loadOf(it.per100, usual).color }, ghost = x.before.takeIf { it > 0 }, onClick = x.now.maxByOrNull { it.km }?.let { { open(it) } }) }, 150.dp, "Kilometres each day")
                 Key("Light" to Green, "Usual" to pal.usual, "Heavy" to Amber); Text("Each block is a drive. Dashed is the same day a week earlier.", color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) } }
         }) {
+        Destination(Snap(car, live, trips, null, goal = Goals.now(ctx)), if (Goals.now(ctx) == null) null else rememberFacts(live.recording))
         if (trips.isEmpty()) return@HeroPage
         val stats = rememberStats(trips)?.filter { it.first.km >= 1 && !it.first.per100.isNaN() }
         if (stats == null) Sec { Note("Reading your drives…") } else {
@@ -144,8 +145,8 @@ fun TripsScreen(live: LiveState, startView: Int = 0, startKind: Int = 1, open: (
             if (ch.isNotEmpty()) Sec("What changes your range", "On a full battery, against your usual ${Units.df(full / usual * 100, 0)}. From your own drives.") { Diverge(ch.map { (n, v) -> Triple(n, v, "${if (v < 0) "−" else "+"}${Units.d(abs(v)).roundToInt()} ${Units.dU}") }); Spacer(Modifier.height(8.dp)); Go("See it drive by drive", false) { view = 2 } }
             else Sec("What changes your range", "Appears after about 40 km in different weather, speeds and traffic.") { Go("See it drive by drive", false) { view = 2 } }
             val n = SPEED_BANDS.size; val k = DoubleArray(n) { i -> stats.sumOf { it.second.km[i] } }; val e = DoubleArray(n) { i -> stats.sumOf { it.second.kwh[i] } }
-            val far = List(n) { i -> if (k[i] >= 3 && e[i] > 0) Units.d(full / (e[i] / k[i])) else Double.NaN }; val best = far.indices.filter { !far[it].isNaN() && k[it] >= 10 }.maxByOrNull { far[it] }
-            if (far.count { !it.isNaN() } >= 2) Sec(best?.let { "Your car likes ${speedName(it)} ${Units.sU}" } ?: "How far at each speed", "${if (Units.mi) "Miles" else "Kilometres"} on a full battery at each speed, in ${Units.sU}.") {
+            val far = List(n) { i -> if (k[i] >= 10 && e[i] > 0) Units.d(full / (e[i] / k[i])) else Double.NaN }; val best = far.indices.filter { !far[it].isNaN() }.maxByOrNull { far[it] }
+            if (far.count { !it.isNaN() } >= 2) Sec(best?.let { "Your car likes ${speedName(it)} ${Units.sU}" } ?: "How far at each speed", "${if (Units.mi) "Miles" else "Kilometres"} on a full battery, by your average speed between stops in ${Units.sU}. Short waits are included.") {
                 Cols(far.indices.filter { !far[it].isNaN() }.map { i -> Col(speedName(i).replace(" to ", "–"), listOf(far[i] to if (i == best) Green else pal.off), f(far[i], 0), if (i == best) Green.text else Ink) }, 150.dp, "Range at each speed") }
         }
         Sec("Your drives", "${trips.size} ${if (trips.size == 1) "drive" else "drives"}, ${Units.df(trips.sumOf { it.km }, 0)} in total.") { val most = trips.take(12).maxOf { it.km }
@@ -241,7 +242,7 @@ fun allPer100(trips: List<TripSummary>): Double {
     return if (km >= 1) trips.sumOf { it.kwh } / km * 100 else Double.NaN
 }
 
-/** Everything Kona Trips has logged, with regen turned into km at your average. */
+/** Everything Voltbook has logged, with regen turned into km at your average. */
 @Composable
 private fun AllTime(trips: List<TripSummary>) = Panel("All time") {
     val km = trips.sumOf { it.km }; val avg = allPer100(trips); val regen = trips.sumOf { it.regenKwh }

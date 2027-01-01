@@ -33,6 +33,12 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.layout.width
 import android.Manifest
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -156,7 +162,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     val trips = remember(s.recording) { TripStore.list(ctx) }
     val log = remember { Logbook.list(ctx) }
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
-    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx)); val facts = if (Goals.now(ctx) == null) null else rememberFacts(s.recording)
+    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx))
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Without precise location the trip only misses its route; without Bluetooth nothing works, and Settings says so
         if (it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx) else go(Page.SETUP)
@@ -201,7 +207,6 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
             notes.forEach { (t, sub, to) -> AlertCard(t, sub, setup = to == Page.SETUP) { go(to) } } } }
 
         OpenDoors(snap)
-        if (savedAt != 0L || s.running) Destination(snap, facts)
 
         val far = trips.filter { it.km >= 1 }
         if (range != null && far.size >= 3) { val median = far.map { it.km }.sorted()[far.size / 2]; val longest = far.maxOf { it.km }; val most = maxOf(range, longest)
@@ -235,8 +240,15 @@ fun tripName(t: TripSummary, places: Pair<String, String>?) = places?.let { (a, 
 @Composable
 private fun DayBattery(soc: Double?, plan: Plan?) {
     val still = LocalStill.current; val a = remember { Animatable(if (still) 1f else 0f) }; val m = pen()
-    LaunchedEffect(Unit) { a.animateTo(1f, tween(1100, 250, FastOutSlowInEasing)) }
-    Canvas(Modifier.fillMaxWidth().height(64.dp).semantics { contentDescription = plan?.let { p -> "Battery covers ${p.days.joinToString { it.first }}" } ?: "Battery ${soc?.roundToInt() ?: 0} percent" }) {
+    val opening = LocalOpening.current; val d = LocalDensity.current
+    LaunchedEffect(opening?.playing) {
+        if (opening?.playing == true) { a.snapTo(0f); snapshotFlow { opening.landed }.first { it }; a.snapTo(1f) } // the opening's cells become this charge
+        else a.animateTo(1f, tween(1100, 250, FastOutSlowInEasing))
+    }
+    Canvas(Modifier.fillMaxWidth().height(64.dp).onGloballyPositioned { c ->
+        val p = with(d) { 5.dp.toPx() }; val at = c.positionInRoot()
+        opening?.battery = soc?.takeIf { it >= 5 }?.let { Rect(at + Offset(p, p), Size((c.size.width - with(d) { 13.dp.toPx() } - 2 * p) * (it / 100).toFloat(), c.size.height - 2 * p)) }
+    }.semantics { contentDescription = plan?.let { p -> "Battery covers ${p.days.joinToString { it.first }}" } ?: "Battery ${soc?.roundToInt() ?: 0} percent" }) {
         val nub = 9.dp.toPx(); val w = size.width - nub - 4.dp.toPx(); val p = 5.dp.toPx(); val inner = w - 2 * p; val h = size.height - 2 * p
         drawRoundRect(if (pal === Night) Color(0xFF0B0E11) else Color(0xFFD3DADF), size = Size(w, size.height), cornerRadius = CornerRadius(16.dp.toPx()))
         drawRoundRect(pal.off, Offset(w + 4.dp.toPx(), size.height * .3f), Size(nub, size.height * .4f), CornerRadius(4.dp.toPx()))

@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M44.3,62.3L52,62.3Q54.4,62.3 53.6,64.6L50,75Q49.5,76.5 48.3,76.5Q46.4,76.5 45.6,74.3L42.2,65Q41.2,62.3 44.3,62.3Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M38.74,46.9L45.34,46.9C47,46.9 48.83,48.24 49.42,49.9L52.38,58.1C52.97,59.76 52.11,61.1 50.46,61.1L43.86,61.1C42.2,61.1 40.37,59.76 39.78,58.1L36.82,49.9C36.23,48.24 37.09,46.9 38.74,46.9Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M33.2,31.5L39.8,31.5C41.46,31.5 43.28,32.84 43.88,34.5L46.83,42.7C47.43,44.36 46.57,45.7 44.91,45.7L38.31,45.7C36.66,45.7 34.83,44.36 34.23,42.7L31.28,34.5C30.68,32.84 31.54,31.5 33.2,31.5Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="@string/mark_road" />
+</vector>

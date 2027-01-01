@@ -160,7 +160,7 @@ internal fun TripAnalysis(s: List<Sample>, ts: TripSeries, t: TripSummary, c: Fl
         val per = List(SPEED_BANDS.size) { if (mine.km[it] >= .2) mine.kwh[it] / mine.km[it] * 100 else Double.NaN }
         if (per.all { it.isNaN() }) Note("Needs GPS speed.") else {
             SpeedBars(per, mine.km, kwhLeft(100.0, s.firstOrNull { !it.soh.isNaN() }?.soh), faintUnder = .5)
-            Note("Speed in km/h. Under each: range on a full battery at that rate in km, then km driven at that speed. Faded bars have under half a km behind them.")
+            Note("By average speed between stops, in km/h. Under each: range on a full battery at that rate once there are 3 km of it, then km driven. Faded bars have under half a km behind them.")
         }
     }
 }

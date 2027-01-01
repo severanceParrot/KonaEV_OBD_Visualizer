@@ -107,6 +107,10 @@ class Stage(private val still: Boolean) {
     var dc by mutableStateOf(false)
     /** Something covers the page (a trip, a service visit): no car. */
     var covered by mutableStateOf(false)
+    /** The app is opening: the car stands outside on the right, half turned, and drives in once this is off. */
+    var waiting by mutableStateOf(false)
+    private var right by mutableStateOf(false) // it comes from the right this time
+    val side get() = if (right) 1f else -1f
     /** How far the page has scrolled, dp. The car goes with it, under the sections. */
     var scroll by mutableFloatStateOf(0f)
 
@@ -129,10 +133,11 @@ class Stage(private val still: Boolean) {
     private fun want() = if (covered) null else if (page == Page.CHARGE && !plugged) "battery" else page.seq
     private fun away() = covered || page == Page.DRIVE || page == Page.TRIPS || page == Page.CARE || page == Page.SETUP || page == Page.CARS || page == Page.DESIGNER
     private val outOfSight get() = scroll > 480
-    fun inputs() = listOf(page, plugged, dc, covered, outOfSight, held, slots[page])
+    fun inputs() = listOf(page, plugged, dc, covered, outOfSight, held, slots[page], waiting)
 
     /** Moves everything on by [dt] seconds; false once it has all come to rest. */
     fun step(dt: Float): Boolean {
+        if (waiting) { right = true; gone = 1f; turn = -9f; vt = 0f; return false }
         val want = want()
         if (want != null && seq != want && pos < .5f) { seq = want; pos = 0f; v = 0f }
         val end = LENGTH.getValue(seq).toFloat()
@@ -158,7 +163,7 @@ class Stage(private val still: Boolean) {
         }
         arrived = want == seq && pos > end - 1
         val rest = abs(goal - pos) < .05f && abs(v) < .05f && abs(top - y) < .1f && abs(vy) < .1f && abs(g - gone) < .004f && abs(rest0 - turn) < .05f && abs(vt) < .1f
-        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g; turn = rest0; vt = 0f }
+        if (rest) { pos = goal; v = 0f; y = top; vy = 0f; gone = g; turn = rest0; vt = 0f; right = false }
         return held || !rest || running != null
     }
 
@@ -207,7 +212,7 @@ fun StageView(stage: Stage, still: Boolean, inset: Dp) {
             snapshotFlow { stage.frame }.conflate().collect { f -> img = withContext(Dispatchers.Default) { frames.load(f) } }
         }
         Canvas(Modifier.fillMaxWidth().aspectRatio(W / H).graphicsLayer {
-            translationY = (inset + (stage.y - stage.scroll).dp).toPx(); translationX = -stage.gone * size.width * 1.06f
+            translationY = (inset + (stage.y - stage.scroll).dp).toPx(); translationX = stage.side * stage.gone * size.width * 1.06f
             alpha = (1.25f - stage.gone).coerceIn(0f, 1f)
         }) {
             // frames of the charging run are rendered green; a fast charge is blue
