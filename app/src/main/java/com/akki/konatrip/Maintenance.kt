@@ -206,7 +206,7 @@ class TripStats(val id: Long, val spreadMv: Double, val auxOn: Double, val km: D
             s.forEach { x ->
                 if (x.soc.isNaN()) return@forEach
                 // pulling hard spreads the cells for a moment; the gap that counts is the one at rest or cruising
-                val g = (x.cellMax - x.cellMin) * 1000; if (!g.isNaN() && abs(x.kw) < 15) { gap[at(x.soc)] += g; n[at(x.soc)]++ }
+                val g = (x.cellMax - x.cellMin) * 1000; if (!g.isNaN() && abs(x.kw) < (if (Cars.now.sendsAll) 15 else 3)) { gap[at(x.soc)] += g; n[at(x.soc)]++ }
                 if (x.maxPowerKw > 1) { if (x.soc >= 60) high += x.maxPowerKw else if (x.soc in 15.0..35.0) low += x.maxPowerKw } // some cars answer 0 here
             }
             s.filter { !it.soc.isNaN() }.zipWithNext { a, b ->

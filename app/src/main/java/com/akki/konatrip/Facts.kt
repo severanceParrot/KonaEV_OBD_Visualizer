@@ -73,9 +73,9 @@ class Facts(trips: List<TripSummary>, stats: List<TripStats>, val charges: List<
     /** Km out of every 10 % of charge, at each tenth of the battery; NaN where under 5 % was used. */
     val kmPer10 = DoubleArray(10) { if (drop[it] >= 5 && km[it] > 1) km[it] / drop[it] * 10 else Double.NaN }
     private fun per10(r: IntRange) = r.sumOf { drop[it] }.let { d -> if (d >= 10) r.sumOf { km[it] } / d * 10 else null }
-    /** Km per 10 % above half full, and in the worst stretch at the bottom: under 20, 30 or 40 %, wherever the drop begins. */
-    val upper = per10(5..9); private val bottom = (2..4).mapNotNull { n -> per10(0 until n)?.let { n * 10 to it } }.minByOrNull { it.second }
-    val lower = bottom?.second; val lowerUnder = bottom?.first ?: 40
+    /** Km per 10 % above half full, and at the bottom: under [lowerUnder] %, where the tenths fall short one after another, or else under 40 %. */
+    val upper = per10(5..9); private val short = if (upper == null) 0 else (0..4).takeWhile { kmPer10[it].isNaN() || kmPer10[it] < upper * .72 }.dropLastWhile { kmPer10[it].isNaN() }.size
+    private val bottom = per10(0 until short); val lower = bottom ?: per10(0..3); val lowerUnder = if (bottom != null) short * 10 else 40
     /** The battery runs out faster at the bottom than at the top; null = not driven low enough to tell. */
     val fallsAway = if (upper == null || lower == null) null else lower < upper * .72
 
@@ -134,12 +134,14 @@ fun issues(f: Facts, car: CarData, now: Long = System.currentTimeMillis()): List
             "Known for" to "One Tiago owner at 35,000 km saw 38% drop to 25% in 3.5 km. A weak cell reaches empty first, so the % falls suddenly near the bottom."),
         if (f.fallsAway == true) "Stay above half for now. Do one slow charge to 100% and drive again. If it still drops, show Tata this page and ask for a battery health and cell check." else "Nothing now.", bars = f.fallsAway != null, y = .6f)
     val (cell, times, of) = f.repeat ?: Triple(0, 0, 0); val weak = of > 0 && times >= of * .7 && (lowGap ?: gapNow?.toDouble() ?: 0.0) > 40
+    // the same cell last every time with a small gap is a sign to watch, not a fault
+    val steady = f.gap.filter { !it.isNaN() }.maxOrNull(); val watch = !weak && of > 0 && times >= of * .7 && (steady ?: gapNow?.toDouble() ?: 0.0) >= 25
     val unknown = of == 0 && (!Cars.now.sendsAll || gapNow == null)
-    val cells = Issue("One weak group of cells", if (weak) "Needs you" else if (unknown) "Not enough yet" else "Fine", if (weak) Mark.BAD else if (unknown) Mark.EAR else Mark.OK,
-        listOf("Your car" to when { of > 0 -> "Cell $cell was the lowest on $times of the last $of drives" + (lowGap?.let { ", with the cells ${it.roundToInt()} mV apart when low." } ?: ".")
+    val cells = Issue("One weak group of cells", if (weak) "Needs you" else if (watch) "Keep an eye" else if (unknown) "Not enough yet" else "Fine", if (weak) Mark.BAD else if (watch) Mark.MID else if (unknown) Mark.EAR else Mark.OK,
+        listOf("Your car" to when { of > 0 -> "Cell $cell was the lowest on $times of the last $of drives" + (lowGap?.let { ", with the cells ${it.roundToInt()} mV apart when low." } ?: steady?.let { ", with the cells up to ${it.roundToInt()} mV apart." } ?: ".")
             unknown -> "The app started noting the lowest cell with this version. It needs five drives, and has ${f.lows.size}."; else -> "$gapNow mV between the highest and the lowest cell when last read, and no single cell is always last." },
             "Why it matters" to "The weakest cell decides when the whole battery stops."),
-        if (weak) "Ask for a cell check, and which module cell $cell is in. Show them this page." else "Nothing now.", x = .62f, y = .6f)
+        if (weak) "Ask for a cell check, and which module cell $cell is in. Show them this page." else if (watch) "A sign, not a fault yet. See if the gap below grows as the charge goes down, and share the battery report at the next service." else "Nothing now.", x = .62f, y = .6f)
     if (Cars.now.sendsAll) return listOf(
         Issue("\"Refill inverter coolant\" warning", "Look yourself", Mark.MID, listOf("The app" to "Can't read this level or the warning. " + (car.inletC?.let { "The battery's own coolant was ${Units.deg(it.toDouble())} when last read." } ?: "It reads only the battery's own coolant."),
             "Known for" to "Coming on even with a full tank, when debris in the older blue coolant slows the pump."), "If it has come on, check the level with the car cold, then ask Hyundai to inspect the coolant and the pump. Mention US bulletin 23-01-049H.", x = .15f, y = .5f),

@@ -28,13 +28,14 @@ class FactsTest {
         val s = ArrayList<Sample>(); var soc = 80.0; var t = now - day; var km = 0.0
         while (soc > 5) { s += Sample(t, 13 + km / 111.2, 77.6, 900.0, 36.0, soc, 5.0, 29.0, Double.NaN, Double.NaN, 31.0); t += 1000; km += .01; soc -= if (soc > 25) .005 else .02 }
         val trip = summarize(1, s); val f = Facts(listOf(trip), listOf(TripStats.of(trip.id, s)), emptyList(), emptyList(), now)
-        assertEquals(20, f.lowerUnder); assertEquals(true, f.fallsAway); assertEquals(Mark.BAD, issues(f, CarData(), now).first { it.title.startsWith("Charge falls") }.mark)
+        assertEquals(30, f.lowerUnder); assertEquals(true, f.fallsAway); assertEquals(Mark.BAD, issues(f, CarData(), now).first { it.title.startsWith("Charge falls") }.mark)
     }
 
     @Test fun oneCellAlwaysLast() {
         val f = Facts(emptyList(), emptyList(), emptyList(), List(8) { now - it * day to if (it == 3) 7 else 41 }, now)
         assertEquals(Triple(41, 7, 8), f.repeat)
         assertEquals(Mark.BAD, issues(f, CarData(cellMinV = 3.20, cellMaxV = 3.29), now).first { it.title.startsWith("One weak") }.mark)
+        assertEquals(Mark.MID, issues(f, CarData(cellMinV = 3.26, cellMaxV = 3.29), now).first { it.title.startsWith("One weak") }.mark)
         assertEquals(Mark.OK, issues(f, CarData(cellMinV = 3.28, cellMaxV = 3.29), now).first { it.title.startsWith("One weak") }.mark) // always last, by nothing
     }
 }

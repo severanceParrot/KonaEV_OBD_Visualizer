@@ -140,10 +140,10 @@ class KonaApp : Application() {
 object Tata : Decoder {
     private fun bms(id: String) = Req("785", "22$id", "78D")
     override val fast = listOf(bms("3401"), bms("3400"))
-    override val slow = listOf("3402", "3409", "340B", "3415", "3403", "3492", "3410", "347B", "347C", "3419", "341A", "3412").map(::bms) +
+    override val slow = listOf("3402", "3409", "340B", "3415", "3403", "3492", "3410", "347C", "3419", "341A", "3412").map(::bms) +
         Req("7E3", "22A001", "7EB")
-    // other Tatas: fault level, power limited; regen level, drive mode, the four doors
-    override val rare = listOf("340D", "340F").map(::bms) + listOf("3510", "3511", "351A", "351B", "351C", "351D").map { Req("7E3", "22$it", "7EB") }
+    // 347B rose only while charging on a Tiago, so it is no regen limit. Other Tatas: fault level, power limited; regen level, drive mode, the four doors
+    override val rare = listOf("347B", "340D", "340F").map(::bms) + listOf("3510", "3511", "351A", "351B", "351C", "351D").map { Req("7E3", "22$it", "7EB") }
     private var ownGap = true // until it refuses
 
     /** The highest and lowest cell come one at a time, and the whole pack dips between the two when the pedal moves, which looks like a weak cell.
@@ -177,7 +177,6 @@ object Tata : Decoder {
             "223419" -> d.copy(cellMaxNo = v.takeIf { it in 1..Cars.now.cells }) // some send numbers beyond the pack
             "22341A" -> d.copy(cellMinNo = v.takeIf { it in 1..Cars.now.cells })
             "223492" -> d.copy(auxV = (v / 1000.0).takeIf { it in 6.0..17.0 })
-            "22347B" -> d.copy(maxRegenKw = limit(v / 10.0))
             "22347C" -> d.copy(maxPowerKw = limit(v / 10.0))
             "22A001" -> d.copy(odoKm = v.takeIf { n == 3 && it in 1..1_500_000 })
             else -> d
