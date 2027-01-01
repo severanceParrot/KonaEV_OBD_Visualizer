@@ -5,6 +5,7 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -28,6 +29,7 @@ class CarFacts(
     val soh: Double? = null, val climateKm: Double? = null, // health as the car says; range an hour of climate and electronics takes
     val charge: Charge? = null,
     val trip: Trip? = null, val since: Since? = null,
+    val arrival: Arrival? = null, val open: List<Int> = emptyList(), val regenLevel: Int? = null,
     val battC: Pair<Int, Int>? = null, val rpm: Int? = null, // the battery's coolest and warmest reading; motor turns a minute
 ) {
     /**
@@ -59,6 +61,10 @@ class CarFacts(
      */
     class World(val x: Float, val y: Float, val toHome: Boolean, val roads: List<FloatArray>, val route: List<Leg>, val sun: Float)
     class Leg(val x: Float, val y: Float, val use: Float)
+
+    /** The % you get somewhere with: where you are going, or without a destination home or back. (name, %, warn, note) */
+    val there: Ahead? get() = arrival?.let { Ahead("At ${it.goal.name}", it.soc.coerceAtLeast(0.0), it.low < 15, if (it.soc < 1) "Won't reach: charge on the way" else if (it.low < 1) "May not reach on a thirsty drive" else "${it.low.roundToInt()} % on a thirsty drive") }
+    class Ahead(val name: String, val pct: Double, val low: Boolean, val note: String)
 
     /** Range left (km), the same figure as on the phone. */
     val range get() = if (kwh == null || usual == null) null else kwh / usual * 100 + if (done) 0.0 else vsKm ?: 0.0
@@ -111,7 +117,7 @@ class CarFacts(
                 },
                 s.trip?.let { tripOf(it, now == null, s.trips.filter { o -> o.id != it.id && o.km >= 1 }, log.uses, p.usual, s.tariff) },
                 log.charged?.let { (at, to) -> soc?.let { sinceOf(at, to, it, s.trips, now, s.tariff, day) } },
-                car.battMinC?.let { a -> car.battMaxC?.let { a to it } }, s.live.car.rpm)
+                s.arrival, s.open, s.live.car.regenLevel.takeIf { s.ready }, car.battMinC?.let { a -> car.battMaxC?.let { a to it } }, s.live.car.rpm)
         }
 
         /** Wheel by wheel: [live] when it has come in, else waiting with the last known one; parked, the last known ones stand. A late reading changes all four. */

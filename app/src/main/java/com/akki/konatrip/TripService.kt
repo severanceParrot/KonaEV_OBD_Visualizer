@@ -23,6 +23,7 @@ data class LiveState(
     val car: CarData = CarData(),
     val trip: TripSummary? = null,
     val kmh: Double? = null,
+    val at: Pair<Double, Double>? = null, // where the car is, lat and lon
     val charge: ChargeSession? = null, // set while the car is charging and the phone is watching
 )
 
@@ -110,7 +111,7 @@ class TripService : Service() {
         var lastOk = 0L
         var lastDump = 0L
         var lastSave = 0L
-        var n = 0
+        var n = 0; var e = 0; val mute = HashMap<String, Int>()
         val raws = linkedMapOf<String, String>()
         var notes = "" // how connecting went, for the shared debug data
         fun dump() = TripStore.dumpRaw(this, mapOf("connection" to notes) + raws)
@@ -168,10 +169,13 @@ class TripService : Service() {
                             // Power is what moves; temperatures, tyres and cells can wait, longer still in a launch or hard stop
                             if (now - slowAt >= if (abs(n(car.powerKw)) > 25) 2_000 else 400) {
                                 slowAt = now
-                                slow(if (obd.rare.isNotEmpty() && n % 20 == 19) obd.rare[n / 20 % obd.rare.size] else obd.slow[n % obd.slow.size]); n++
+                                val more = obd.extra.filter { (mute[it.pid] ?: 0) < 3 }
+                                if (e++ % 3 == 2 && more.isNotEmpty()) { val q = obd.extra[e / 3 % obd.extra.size]; if (q in more) mute[q.pid] = if (slow(q)) 0 else (mute[q.pid] ?: 0) + 1 }
+                                else { slow(if (obd.rare.isNotEmpty() && n % 20 == 19) obd.rare[n / 20 % obd.rare.size] else obd.slow[n % obd.slow.size]); n++ }
                             }
                             lastOk = now
                             val l = loc?.takeIf { now - it.time < 5000 && it.accuracy < 30 }
+                            val here = l?.let { it.latitude to it.longitude }
                             val kmh = l?.takeIf { it.hasSpeed() }?.speed?.times(3.6)?.toDouble()
                             // The trip log keeps its three or four rows a second, however fast the car answers
                             if (now - sampleAt < 250) { live.value = live.value.copy(car = car); continue }
@@ -191,6 +195,7 @@ class TripService : Service() {
                                 car.tyres?.map { it.first } ?: Sample.NAN4, car.tyres?.map { if (it.first.isNaN()) Double.NaN else it.second.toDouble() } ?: Sample.NAN4, n(car.soh),
                             )
                             val moved = moving(sample, prevSample)
+                            if (here != null) Goals.follow(this, here)
                             prevSample = sample
                             if (moved) { lastMove = now; parked = false }
                             // Car switched off but the battery computer keeps answering: nothing draws power and
@@ -217,15 +222,15 @@ class TripService : Service() {
                                 trip?.finish(); trip = null; parked = true
                             }
                             if (parked) {
-                                live.value = LiveState(true, if (chg != null) "Charging" else "Car parked", false, car, null, kmh, chg)
+                                live.value = LiveState(true, if (chg != null) "Charging" else "Car parked", false, car, null, kmh, here, chg)
                             } else {
                                 if (trip == null) lastMove = now
                                 val t = trip ?: TripWriter(this, now).also { trip = it }
                                 t.add(sample)
-                                live.value = LiveState(true, "Recording trip", true, car, t.summary(), kmh)
+                                live.value = LiveState(true, "Recording trip", true, car, t.summary(), kmh, here)
                             }
                         } else {
-                            closeTripIfStale(now)
+                            closeTripIfStale(now); car = car.copy(regenLevel = null, doors = null); live.value = live.value.copy(car = car)
                             status(if (trip != null) "Car not answering…" else if (some) "Connected, but the car doesn't send its power. Share debug data in Settings" else if (refused) "The car answers but keeps its readings back. Share debug data in Settings" else "Adapter connected, but the car doesn't answer. Is it switched on?")
                             nap(2000)
                         }
@@ -238,6 +243,7 @@ class TripService : Service() {
                 }
             } catch (e: Exception) {
                 if (!running) break
+                car = car.copy(regenLevel = null, doors = null); live.value = live.value.copy(car = car)
                 closeTripIfStale(System.currentTimeMillis())
                 endChargeIfStale(System.currentTimeMillis())
                 val bt = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter

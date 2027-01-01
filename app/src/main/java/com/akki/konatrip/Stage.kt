@@ -189,8 +189,8 @@ private class Frames(private val ctx: Context) {
         val bytes = s.readBytes()
         val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = pool[next] }
         val b = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o) }.getOrNull() ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        pool[next] = b.takeIf { it.isMutable }; next = (next + 1) % pool.size
-        b.asImageBitmap()
+        val car = Coat.on(ctx.assets, Cars.now.stage, name, b); pool[next] = car.takeIf { it.isMutable }; next = (next + 1) % pool.size
+        car.asImageBitmap()
     }
 }
 
@@ -200,10 +200,10 @@ fun StageView(stage: Stage, still: Boolean, inset: Dp) {
     val ctx = LocalContext.current
     val floor by animateColorAsState(if (stage.page.stage && !stage.covered) pal.hero else Bg, tween(420), label = "stage")
     Box(Modifier.fillMaxSize().clipToBounds().drawBehind { drawRect(floor) }) {
-        val frames = remember { Frames(ctx) }
+        val frames = remember { Frames(ctx) }; val coat = Coat.of()
         var img by remember { mutableStateOf(frames.load(stage.frame)) }
-        if (still) img = remember(stage.frame) { frames.load(stage.frame) }
-        else LaunchedEffect(stage) {
+        if (still) img = remember(stage.frame, coat) { frames.load(stage.frame) }
+        else LaunchedEffect(stage, coat) {
             snapshotFlow { stage.frame }.conflate().collect { f -> img = withContext(Dispatchers.Default) { frames.load(f) } }
         }
         Canvas(Modifier.fillMaxWidth().aspectRatio(W / H).graphicsLayer {

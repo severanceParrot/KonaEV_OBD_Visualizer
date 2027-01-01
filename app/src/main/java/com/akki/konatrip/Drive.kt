@@ -59,16 +59,19 @@ fun DriveScreen(s: LiveState, car: CarData, past: List<Pair<Long, LiveState>> = 
     val ctx = LocalContext.current
     val trips = remember { TripStore.list(ctx) }; val usual = remember { allPer100(trips) }
     val pins = remember { Dash.phone(ctx) }
-    val snap = Snap(car, s, trips, null, tariff = Prefs.tariff(ctx)); val kw = s.car.powerKw; val t = s.trip
+    val snap = Snap(car, s, trips, null, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx)); val kw = s.car.powerKw; val t = s.trip
     HeroPage(Page.DRIVE, Cars.now.short, if (kw == null) s.status.ifEmpty { "Driving" } else "Driving, connected", "", hero = {
         PowerDial(s.kmh, kw)
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val m = Cars.now.motorKw
             Text(when { kw == null -> "Waiting for the car"; kw <= -1 -> "Braking puts back ${(-kw).roundToInt()} kW"; kw < 1 -> "Coasting"; kw < m * .2 -> "Cruising gently on ${kw.roundToInt()} kW"; kw < m * .5 -> "Pulling on ${kw.roundToInt()} kW"; else -> "Pulling hard, ${kw.roundToInt()} kW" },
                 color = if (kw != null && kw <= -1) Green.text else Ink, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            s.car.regenLevel?.let { Text("Regen level $it", color = Green.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
             car.maxRegenKw?.takeIf { it > 1 }?.let { Text("Braking can give back up to ${it.roundToInt()} kW", color = Ink, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp)) }
         }
     }) {
+        OpenDoors(snap)
+        Destination(snap, null)
         if (t != null && !usual.isNaN()) { // the log is read again every 200 m
             val line by produceState<List<Pair<Double, Double>>>(emptyList(), (t.km * 5).toInt()) { value = withContext(Dispatchers.IO) { settling(TripStore.samples(ctx, t.id)) } }
             line.lastOrNull()?.let { (_, now) -> Sec(when (loadOf(now, usual)) { Load.LIGHT -> "Lighter than your usual"; Load.USUAL -> "Right at your usual"; else -> if (t.km < 5) "Settling to your usual" else "Heavier than your usual" }, "${Units.eU} so far" + if (t.km < 5) ". The first kilometres usually cost more." else ".") {

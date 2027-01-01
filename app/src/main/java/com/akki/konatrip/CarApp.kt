@@ -80,7 +80,7 @@ class CarScreen(c: CarContext) : Screen(c) {
             tallyAt = System.currentTimeMillis()
             thread { sinceCharge(carContext, car)?.let { (t, a) -> tally = t; aux = a } }
         }
-        return Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext))
+        return Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext), goal = Goals.now(carContext))
     }
 
     private class Content(val pages: List<CarPage>?, val tiles: List<Tile>, val snap: Snap?, val settling: Boolean) {

@@ -369,7 +369,7 @@ fun CareScreen(car: CarData, startOpen: Long? = null, startEdit: LogEntry? = nul
 private fun RoadAhead(jobs: List<Triple<String, String, Boolean>>) {
     val ctx = LocalContext.current; val m = pen(); val still = LocalStill.current; val a = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
     androidx.compose.runtime.LaunchedEffect(Unit) { a.animateTo(1f, androidx.compose.animation.core.tween(1100, 200, androidx.compose.animation.core.FastOutSlowInEasing)) }
-    val top = remember { ctx.assets.open("${Cars.now.stage}/above.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+    val top = remember { above(ctx.assets).asImageBitmap() }
     Canvas(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp).height((jobs.size * 74 + 112).dp).semantics { contentDescription = jobs.joinToString { "${it.first}: ${it.second}" } }) {
         val sway = 14.dp.toPx(); val cx = 48.dp.toPx(); val carH = 104.dp.toPx(); val step = 74.dp.toPx()
         fun x(y: Float) = cx + sway * kotlin.math.sin((size.height - carH - y).coerceAtLeast(0f) / (step * 1.6f))

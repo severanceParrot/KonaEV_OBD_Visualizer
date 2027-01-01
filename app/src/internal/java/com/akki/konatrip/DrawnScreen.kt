@@ -44,7 +44,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
     private var surface: SurfaceContainer? = null
     private var visible = Rect()
     private var card = Rect() // split screen: our half, widest seen (the buttons may take a bite out of it while they show)
-    private var art = CarArt(c.assets); private var model = Cars.now
+    private var art = CarArt(c.assets); private var model = Cars.now; private var coat = Coat.of()
     private var start = 0L
     private var pages = Prefs.screens(c) // the ones chosen on the phone, in that order
     private var page = Prefs.aaPage(c).takeIf { it in pages } ?: pages[0]
@@ -148,7 +148,7 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
         dataAt = now
         val live = TripService.live.value
         val car = live.car.or(CarStore.load(carContext))
-        val s = Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext))
+        val s = Snap(car, live, TripStore.listCached(carContext), tally, tariff = Prefs.tariff(carContext), goal = Goals.now(carContext))
         readyAt = if (!s.ready) 0L else readyAt.takeIf { it > 0 } ?: now
         if (!loading && now - barsAt > 15_000) {
             loading = true; barsAt = now
@@ -165,7 +165,8 @@ class DrawnScreen(c: CarContext) : Screen(c), SurfaceCallback {
                 } catch (_: Exception) { } finally { loading = false } // a trip file being written; try again in 15 s
             }
         }
-        if (model != Cars.now) { model = Cars.now; art = CarArt(carContext.assets); past = null; roads = null; home = null; tally = null; log = CarFacts.Log() } // another one picked on the phone
+        if (model != Cars.now) { model = Cars.now; art = CarArt(carContext.assets); past = null; roads = null; home = null; tally = null; log = CarFacts.Log() } else if (coat != Coat.of()) art = CarArt(carContext.assets)
+        coat = Coat.of() // another one picked on the phone
         look = Prefs.look(carContext) // it can be changed on the phone too
         data = CarFacts.of(s, aux, bars, settling = readyAt > 0 && now - readyAt < 120_000, log)
         val on = live.charge != null

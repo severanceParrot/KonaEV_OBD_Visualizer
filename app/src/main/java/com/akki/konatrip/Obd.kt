@@ -23,6 +23,8 @@ data class CarData(
     val rpm: Int? = null, // drive motor
     val tyres: List<Pair<Double, Int>>? = null, // (psi, °C) for FL, FR, RL, RR; psi is NaN for a wheel not read yet
     val cellMaxNo: Int? = null, val cellMinNo: Int? = null, // which cell is highest and lowest, on cars that send only those two
+    val regenLevel: Int? = null, // how hard it brakes when you lift off, as set by the driver; 0 = coasts
+    val doors: List<Boolean?>? = null, // open: front left, front right, rear left, rear right, bonnet, boot; null = not sent
 ) {
     /** Number of the lowest cell, counted from 1; null when none was sent or several share the lowest reading. */
     val lowest get() = cellMinNo ?: cells.filterNotNull().takeIf { it.size > 10 }?.let { v -> v.min().let { lo -> if (v.count { it == lo } == 1) cells.indexOf(lo) + 1 else null } }
@@ -34,7 +36,7 @@ data class CarData(
         maxRegenKw ?: o.maxRegenKw, maxPowerKw ?: o.maxPowerKw, battMinC ?: o.battMinC, battMaxC ?: o.battMaxC,
         moduleTemps.ifEmpty { o.moduleTemps }, inletC ?: o.inletC, cellMaxV ?: o.cellMaxV, cellMinV ?: o.cellMinV,
         cells.mapIndexed { i, v -> v ?: o.cells.getOrNull(i) }, auxV ?: o.auxV, cecKwh ?: o.cecKwh, cedKwh ?: o.cedKwh,
-        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, wheels(tyres, o.tyres), cellMaxNo ?: o.cellMaxNo, cellMinNo ?: o.cellMinNo,
+        opHours ?: o.opHours, odoKm ?: o.odoKm, indoorC ?: o.indoorC, outdoorC ?: o.outdoorC, rpm, wheels(tyres, o.tyres), cellMaxNo ?: o.cellMaxNo, cellMinNo ?: o.cellMinNo, regenLevel, doors, // as they are now or not at all
     )
 }
 
@@ -84,12 +86,16 @@ object Kona : Decoder {
         Req("7B3", "220101"), Req("7B3", "220102"), Req("7E2", "2101"), Req("7E2", "2102"),
     )
 
+    // The body computer. GUESS: the bits are evDash's for this car and the e-Niro; "driver" and "passenger" there, so the driver is on the right here
+    override val extra = listOf(Req("770", "22BC03"))
+
     override fun apply(d: CarData, pid: String, r: ByteArray): CarData {
         fun u(i: Int) = r[3 + i].toInt() and 0xFF
         fun s(i: Int) = r[3 + i].toInt()
         fun u16(i: Int) = (u(i) shl 8) or u(i + 1)
         fun s16(i: Int) = (s(i) shl 8) or u(i + 1)
         fun u32(i: Int) = (u16(i).toLong() shl 16) or u16(i + 2).toLong()
+        fun bit(i: Int, b: Int) = (u(i) shr b) and 1 == 1
         return when (pid) {
             "220101" -> d.copy(
                 socBms = (u(4) / 2.0).takeIf { it in 0.5..100.0 }, maxRegenKw = u16(5) / 100.0, maxPowerKw = u16(7) / 100.0,
@@ -112,6 +118,7 @@ object Kona : Decoder {
             // 4 bytes per wheel (pressure ×0.2 psi, temp −50 °C, 2 unused), sent in the order FL, FR, RR, RL
             // A wheel whose sensor hasn't reported yet reads 0 (or FF): NaN until it does, or what it read earlier in this session.
             "22C00B" -> d.copy(tyres = wheels(listOf(4, 8, 16, 12).map { (if (u(it) == 0xFF) Double.NaN else psiOf(u(it) * 0.2)) to u(it + 1) - 50 }, d.tyres))
+            "22BC03" -> d.copy(doors = listOf(bit(4, 0), bit(4, 5), bit(4, 2), bit(4, 4), bit(4, 7), bit(5, 0)))
             else -> d
         }
     }

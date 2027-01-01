@@ -39,6 +39,8 @@ interface Decoder {
     val slow: List<Req>
     /** Not understood yet: asked now and then, only for the shared debug data. */
     val rare: List<Req> get() = emptyList()
+    /** What changes as you look at it (doors, regen level) but not every car answers: every third turn, until it has stayed silent three times. */
+    val extra: List<Req> get() = emptyList()
     fun apply(d: CarData, pid: String, r: ByteArray): CarData
 }
 
@@ -106,7 +108,7 @@ fun CarsScreen(done: () -> Unit = {}) = Screen {
         val on = Cars.now in packs; val car = if (on) Cars.now else packs.first()
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(if (on) Blue else Page.CARS.tint, if (on) .3f else .12f))
             .then(if (on) Modifier.border(1.5.dp, Blue, RoundedCornerShape(24.dp)) else Modifier)
-            .selectable(on, enabled = want == null, role = Role.RadioButton) { want = car }.padding(20.dp)) {
+            .selectable(on, enabled = want == null, role = Role.RadioButton) { want = car }.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Note(car.make); Text(car.title, color = Ink, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold) }
                 if (want in packs && want != Cars.now) Note("Saving the last trip…") else if (on) Chip("In use", Blue)
@@ -120,13 +122,14 @@ fun CarsScreen(done: () -> Unit = {}) = Screen {
                             .selectable(here, enabled = want == null, role = Role.RadioButton) { want = m }.padding(vertical = 14.dp))
                 }
             }
+            if (on) CoatPicker()
         }
     }
     if (!Cars.now.sendsAll) Note("A ${Cars.now.short} sends its battery, power, distance and highest and lowest cell. It doesn't send tyre pressures or cabin and outside temperature. Speed and route come from your phone.")
 }
 
 class KonaApp : Application() {
-    override fun onCreate() { super.onCreate(); Cars.load(this) } // before any screen, service or Android Auto asks which car it is
+    override fun onCreate() { super.onCreate(); Cars.load(this); Coat.load(this) } // before any screen, service or Android Auto asks which car it is
 }
 
 /**
@@ -139,8 +142,10 @@ object Tata : Decoder {
     override val fast = listOf(bms("3401"), bms("3400"))
     override val slow = listOf("3402", "3409", "340B", "3415", "3403", "3492", "3410", "347C", "3419", "341A", "3412").map(::bms) +
         Req("7E3", "22A001", "7EB")
-    // 347B rose only while charging on a Tiago, so it is no regen limit. Other Tatas: fault level, power limited; regen level, drive mode, the four doors
-    override val rare = listOf("347B", "340D", "340F").map(::bms) + listOf("3510", "3511", "351A", "351B", "351C", "351D").map { Req("7E3", "22$it", "7EB") }
+    // 347B rose only while charging on a Tiago, so it is no regen limit. Other Tatas: fault level, power limited; drive mode
+    override val rare = listOf("347B", "340D", "340F").map(::bms) + Req("7E3", "223511", "7EB")
+    // GUESS: as an owner read them on a Punch (github.com/tharappeljosejames/open-obd2-dx): regen level; passenger, driver, rear right and rear left door
+    override val extra = listOf("3510", "351A", "351B", "3510", "351C", "351D").map { Req("7E3", "22$it", "7EB") }
     private var ownGap = true // until it refuses
 
     /** The highest and lowest cell come one at a time, and the whole pack dips between the two when the pedal moves, which looks like a weak cell.
@@ -175,6 +180,8 @@ object Tata : Decoder {
             "22341A" -> d.copy(cellMinNo = v.takeIf { it in 1..Cars.now.cells })
             "223492" -> d.copy(auxV = (v / 1000.0).takeIf { it in 6.0..17.0 })
             "22347C" -> d.copy(maxPowerKw = limit(v / 10.0))
+            "223510" -> d.copy(regenLevel = v.takeIf { n == 1 && it in 0..5 })
+            "22351A", "22351B", "22351C", "22351D" -> d.copy(doors = (d.doors ?: List(6) { null }).toMutableList().also { it[listOf(0, 1, 3, 2)[pid.last() - 'A']] = if (n == 1 && v in 0..1) v == 1 else null })
             "22A001" -> d.copy(odoKm = v.takeIf { n == 3 && it in 1..1_500_000 })
             else -> d
         }

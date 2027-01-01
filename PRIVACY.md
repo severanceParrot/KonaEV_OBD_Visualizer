@@ -1,6 +1,6 @@
 # Kona Trips privacy policy
 
-Last updated: 30 November 2026
+Last updated: 1 January 2027
 
 Kona Trips (Play package `dev.akki.konacluster`) is a trip and battery logger for the Hyundai Kona Electric. This page explains what the app does with your data.
 
@@ -14,9 +14,11 @@ Kona Trips (Play package `dev.akki.konacluster`) is a trip and battery logger fo
 
 All of this stays on your phone. The app has no accounts, no ads, no analytics and no server of its own. It does not sell or share your data.
 
-The app does contact two outside services to work:
+The app does contact four outside services to work:
 - **Map tiles** for trip maps are downloaded from OpenStreetMap tile servers. Like any web request, this tells the tile server which map area is being shown.
-- **Place names** for trips (like "Indiranagar") come from Android's built-in Geocoder, which sends the trip's start and end points to Google's location service.
+- **Place names** for trips (like "Indiranagar") come from Android's built-in Geocoder, which sends the trip's start and end points to Google's location service. What you type under "Where to?" goes to the same service to find the place.
+- **Roads**, only when you enter a destination: your position and the destination go to the OpenStreetMap route service run by FOSSGIS (routing.openstreetmap.de), again if you leave the route.
+- **Heights along that road** come from Open-Meteo (api.open-meteo.com), which receives points along the route.
 
 ## Backups
 

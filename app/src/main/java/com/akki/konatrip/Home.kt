@@ -156,7 +156,7 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
     val trips = remember(s.recording) { TripStore.list(ctx) }
     val log = remember { Logbook.list(ctx) }
     val tally by produceState<Tally?>(null, s.recording, savedAt) { value = withContext(Dispatchers.IO) { sinceCharge(ctx, car)?.first } }
-    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx))
+    val snap = Snap(car, s, trips, tally, tariff = Prefs.tariff(ctx), goal = Goals.now(ctx)); val facts = if (Goals.now(ctx) == null) null else rememberFacts(s.recording)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Without precise location the trip only misses its route; without Bluetooth nothing works, and Settings says so
         if (it[Manifest.permission.BLUETOOTH_CONNECT] == true) TripService.start(ctx) else go(Page.SETUP)
@@ -199,6 +199,9 @@ fun HomeScreen(s: LiveState, car: CarData, savedAt: Long, open: (TripSummary) ->
         if (notes.isNotEmpty() || s.charge != null) Sec { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (s.charge != null) Go("See the charge") { go(Page.CHARGE) }
             notes.forEach { (t, sub, to) -> AlertCard(t, sub, setup = to == Page.SETUP) { go(to) } } } }
+
+        OpenDoors(snap)
+        if (savedAt != 0L || s.running) Destination(snap, facts)
 
         val far = trips.filter { it.km >= 1 }
         if (range != null && far.size >= 3) { val median = far.map { it.km }.sorted()[far.size / 2]; val longest = far.maxOf { it.km }; val most = maxOf(range, longest)
@@ -361,7 +364,7 @@ private val TILE_H = 112.dp
 @Composable
 fun CarStill(modifier: Modifier, car: CarModel = Cars.now) {
     val ctx = LocalContext.current
-    val img = remember(car) { try { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap() } catch (_: java.io.FileNotFoundException) { null } }
+    val img = remember(car, Coat.of(car)) { try { ctx.assets.open("${car.stage}/turn00.webp").use { BitmapFactory.decodeStream(it) }.let { Coat.on(ctx.assets, car.stage, "turn00", it, car) }.asImageBitmap() } catch (_: java.io.FileNotFoundException) { null } }
     if (img != null) Image(img, car.short, modifier, contentScale = ContentScale.Fit)
     else Image(painterResource(R.drawable.ic_car), car.short, modifier, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Dim)) // no pictures of it yet
 }

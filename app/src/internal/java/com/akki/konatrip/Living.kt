@@ -125,7 +125,7 @@ class Living(private val art: CarArt, private val assets: AssetManager) {
     private fun fly(i: Int): Bitmap? {
         if (!busy && i != asked) { asked = i; busy = true; val into = (0..2).first { it != ready && it != shown }
             art.task { try { val b = bytes[i] ?: art.open("s%02d.webp".format(java.util.Locale.US, i)).use { it.readBytes() }.also { bytes[i] = it }
-                slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }); ready = into } finally { busy = false } } }
+                slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }).let { Coat.on(art.assets, art.dir, "s%02d".format(java.util.Locale.US, i), it) }; ready = into } finally { busy = false } } }
         shown = ready; return slots.getOrNull(shown)
     }
     private fun image(b: Bitmap?, a: Float, tint: Int = 0) {
@@ -264,8 +264,8 @@ class Living(private val art: CarArt, private val assets: AssetManager) {
         when (v) {
             View.ROAD -> if (on && up >= 3.6f) { val x = a * cut((up - 3.6f) / .8f); say(x)
                 art.text(c, "Drive", 32f, 60f, 34f, k.ink, bold = true); art.figure(c, Units.spd(art.speed.toDouble()).roundToInt().toString(), Units.sU, 32f, 196f, 140f, max = 460f)
-                art.text(c, "$kw kW" + if (home) " going back in" else " used", 32f, 250f, 32f, if (on) energy or (0xFF shl 24) else k.soft, bold = true); val (n, gain) = art.slower(d); val more = gain?.takeIf { !it.isNaN() }
-                list(CarArt.Fact(if (d.toHome) "Battery when you get home" else "Battery if you turn back", d.backSoc?.roundToInt()?.toString() ?: "–", "%", (d.backSoc ?: 99.0) < 20), CarArt.Fact(if (wide) n else "slowing down", more?.let { "+" + Units.d(it).roundToInt() } ?: "–", Units.dU, note = if (wide) "Extra range on this charge" else ""),
+                art.text(c, "$kw kW" + if (home) " going back in" else " used", 32f, 250f, 32f, if (on) energy or (0xFF shl 24) else k.soft, bold = true); d.regenLevel?.let { art.text(c, "Regen level $it", 32f, 286f, 27f, k.ink) }; val (n, gain) = art.slower(d); val more = gain?.takeIf { !it.isNaN() }
+                list(d.there?.let { CarArt.Fact(it.name, it.pct.roundToInt().toString(), "%", it.low, if (wide) it.note else "") } ?: CarArt.Fact(if (d.toHome) "Battery when you get home" else "Battery if you turn back", d.backSoc?.roundToInt()?.toString() ?: "–", "%", (d.backSoc ?: 99.0) < 20), CarArt.Fact(if (wide) n else "slowing down", more?.let { "+" + Units.d(it).roundToInt() } ?: "–", Units.dU, note = if (wide) "Extra range on this charge" else ""),
                     CarArt.Fact("Range against usual", d.vsKm?.let { Units.d(it).roundToInt() }?.let { if (it > 0) "+$it" else if (it < 0) "−${-it}" else "0" } ?: "–", Units.dU, note = if (wide) d.why?.takeIf { it != "This trip" }?.let { if (it.startsWith("At ")) "Because it's ${it.drop(3)}" else "Because of ${it.replaceFirstChar(Char::lowercase)}" } ?: "" else ""))
             } else { // parked, or just coming to life
                 val x = a * cut(there * 2 - 1) * if (on) cut((3.6f - up) / .4f) else 1f; say(x); val count = if (on) art.out(up / 2.2f) else 1f

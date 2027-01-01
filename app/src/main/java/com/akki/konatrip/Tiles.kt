@@ -103,6 +103,7 @@ private fun Insights.carTiles(): List<Tile> {
     val soc = snap.soc; val car = snap.car
     val (lo, hi) = if (Units.mi) 50.0 * Units.MI to 65.0 * Units.MI else 80.0 to 100.0
     return listOfNotNull(
+        snap.open.takeIf { it.isNotEmpty() }?.let { Tile(Glyph("car"), "Open", doorWords(it).removeSuffix(" is open").removeSuffix(" open")) }, goalTile(),
         Tile(Glyph("battery", ((soc ?: 0.0) / 100).toFloat()), soc?.let { "${it.roundToInt()} %" } ?: "––",
             "Battery · " + when { snap.live.charge != null -> "charging"; snap.ready -> "ready"; else -> "parked" }),
         Tile(Glyph("road"), snap.rangeKm?.let { km(it) } ?: "––", snap.rangeWhy ?: "Range"),
@@ -110,8 +111,10 @@ private fun Insights.carTiles(): List<Tile> {
         rangeAt(lo)?.let { a -> rangeAt(hi)?.let { b -> Tile(Glyph("gauge", 0.5f), "+${km(a - b)}", "At a steady ${Units.spd(lo).roundToInt()}") } },
         car.outdoorC?.let { Tile(Glyph("therm"), Units.deg(it), "Outside") },
         car.indoorC?.let { Tile(Glyph("seat"), Units.deg(it), "Cabin") },
-    )
+    ).take(6)
 }
+
+private fun Insights.goalTile() = snap.arrival?.let { Tile(Glyph("pin"), if (it.soc < 1) "Won't reach" else "${it.soc.roundToInt()} %", "At ${it.goal.name}" + if (it.soc >= 1 && it.low < 15) " · could be ${it.low.coerceAtLeast(0.0).roundToInt()} %" else "") }
 
 private fun Insights.tripTiles(): List<Tile> {
     val t = snap.trip ?: return listOf(Tile(Glyph("pin"), "No trips yet", "Drive to see one"))

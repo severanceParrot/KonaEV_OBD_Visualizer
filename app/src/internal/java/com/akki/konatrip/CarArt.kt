@@ -53,10 +53,10 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
 
     private val work = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
     private val stills = ConcurrentHashMap<String, Bitmap>(); private val asked = HashSet<String>()
-    private val dir = Cars.now.art
+    internal val dir = Cars.now.art
     internal fun open(n: String) = try { assets.open("$dir/$n") } catch (_: java.io.FileNotFoundException) { assets.open("kona/$n") } // what isn't of the car is kept once
     internal fun still(n: String): Bitmap? {
-        if (asked.add(n)) task { stills[n] = open("$n.webp").use { BitmapFactory.decodeStream(it)!! }.apply { setHasMipMap(true) } }
+        if (asked.add(n)) task { stills[n] = open("$n.webp").use { BitmapFactory.decodeStream(it)!! }.let { Coat.on(assets, dir, n, it) }.apply { setHasMipMap(true) } }
         return stills[n]
     }
     internal fun task(f: () -> Unit) { val done = work.submit { runCatching(f) }; if (wait) done.get() }
@@ -71,7 +71,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
             task {
                 try {
                     val b = flight[i] ?: open("f%03d.webp".format(Locale.US, i)).use { it.readBytes() }.also { flight[i] = it }
-                    slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }); ready = into; readyAt = i
+                    slots[into] = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true; inBitmap = slots[into] }).let { Coat.on(assets, dir, "f%03d".format(Locale.US, i), it) }; ready = into; readyAt = i
                 } finally { busy = false }
             }
         }
@@ -117,8 +117,14 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
         if (!opening && since < .24f) page(c, from, 1 - since / .24f, 1f, -dir * 40f * since / .24f, t, d)
         val a = ((since2 - .24f) / .4f).coerceIn(0f, 1f)
         if (a > 0) page(c, page, a, out((since2 - .24f) / 1.1f), if (opening) 0f else dir * 44f * (1 - out((since2 - .24f) / .6f)), t, d)
-        fade = 1f; dots(c, dot, pages, if (opening) t else since)
+        fade = 1f; if (d.open.isNotEmpty()) doors(c, d.open); dots(c, dot, pages, if (opening) t else since)
         c.restore()
+    }
+    /** Whatever page is showing: the car from above with what stands open. */
+    private fun doors(c: Canvas, open: List<Int>) {
+        if (asked.add("above")) task { stills["above"] = above(assets) }
+        val b = stills["above"]; val cw = 470f; val ch = 168f; val x = (w - cw) / 2; val y = h - ch - 20; card(c, x, y, cw, ch); ink(k.amber).style = Paint.Style.STROKE; p.strokeWidth = 5f; c.drawRoundRect(box, 20f, 20f, p); p.style = Paint.Style.FILL; val bh = ch - 28; val bw = bh * (b?.let { it.width / it.height.toFloat() } ?: .5f); box.set(x + 52, y + 14, x + 52 + bw, y + 14 + bh)
+        b?.let { pic.alpha = 255; c.drawBitmap(it, null, box, pic) }; drawOpen(c, RectF(box), open, k.amber); wrap(doorWords(open), (cw - bw - 130) * .68f).take(3).let { l -> l.forEachIndexed { i, s -> text(c, s, x + bw + 104, y + ch / 2 + 11 + (i - (l.size - 1) / 2f) * 36, 30f, k.ink, bold = true, max = cw - bw - 124) } }
     }
     /** A needle at [x] moving at [u], carried to [to] by a spring that doesn't overshoot: smooth however unevenly the car answers. */
     private fun glide(x: Float, u: Float, to: Float, dt: Float): Pair<Float, Float> { val f = 9.75f; val a = x - to; val b = u + f * a; val e = exp(-f * dt); return to + (a + b * dt) * e to (b - f * (a + b * dt)) * e }
@@ -342,7 +348,8 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
         val v = Units.spd(speed.toDouble()).toFloat(); val most = if (Units.mi) 100 else 160
         side(c, x, y, r, 140f, 118f, 0, most, v, k.ink, on, if (Units.mi) listOf(0, 50, 100) else listOf(0, 40, 80, 120, 160)); side(c, x, y, r, 40f, -118f, -60, 100, power, if (home) k.green else k.blue, on, listOf(-60, 0, 50, 100))
         text(c, if (on) "${v.roundToInt()}" else "–", x, y - r * .34f, r * .45f, k.ink, 0, bold = true); text(c, Units.sU, x, y - r * .23f, 26f, align = 0)
-        text(c, if (on) "${abs(power).roundToInt()} kW" + if (home) " back in" else "" else "– kW", x, y + r * .93f, 32f, if (!on) k.soft else if (home) k.green else k.blue, 0, bold = true)
+        text(c, if (on) "${abs(power).roundToInt()} kW" + if (home) " back in" else "" else "– kW", x, y + r * .93f - if (d.regenLevel == null) 0 else 22, 32f, if (!on) k.soft else if (home) k.green else k.blue, 0, bold = true)
+        d.regenLevel?.let { text(c, "Regen level $it", x, y + r * .93f + 8, 24f, align = 0) }
 
         val use = d.trip?.per100?.let { Units.ef(it) } ?: "–"; val peak = if (on) "${(if (home) back else top).roundToInt()}" else "–"
         if (!wide) return facts(c, Fact("Battery", whole(d.soc), "%", (d.soc ?: 99.0) <= 20), Fact("Range", whole(d.range?.let(Units::d)), Units.dU), Fact("Average use", use, Units.eU))
@@ -351,7 +358,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
         text(c, "Green: less than you usually use", 32f, top + 80, 22f, max = side)
         bars(c, d, 32f, top + 104, side, h - top - 164, short = true)
         figure(c, whole(d.soc), "%", right, top + 14, 62f, color = if ((d.soc ?: 99.0) <= 20) k.amber else k.ink); pill(c, right, top + 34, side, 14f, k.line); pill(c, right, top + 34, side * ((d.soc ?: 0.0) / 100 * grow).toFloat(), 14f, if ((d.soc ?: 99.0) <= 20) k.amber else k.green)
-        val list = listOf(Triple("Range", whole(d.range?.let(Units::d)), Units.dU), Triple(if (d.trip?.done == true) "Last trip" else "This trip", d.trip?.let { away(it.km) } ?: "–", Units.dU), Triple(if (home) "Back this slowdown" else "Peak of this pull", peak, if (home) "Wh" else "kW"))
+        val list = listOf(Triple("Range", whole(d.range?.let(Units::d)), Units.dU), d.there?.let { Triple(it.name, whole(it.pct), "%") } ?: Triple(if (d.trip?.done == true) "Last trip" else "This trip", d.trip?.let { away(it.km) } ?: "–", Units.dU), Triple(if (home) "Back this slowdown" else "Peak of this pull", peak, if (home) "Wh" else "kW"))
         val y0 = top + 66; val high = (h - 24 - y0) / 3
         list.forEachIndexed { i, (n, a, u) -> val ly = y0 + i * high; if (i > 0) bar(c, right, ly, side, 1.5f, k.line); text(c, n, right, ly + 42, 25f, max = side); figure(c, a, u, right, ly + 98, 50f, max = side) }
     }
@@ -417,7 +424,7 @@ class CarArt(internal val assets: AssetManager, internal val wait: Boolean = fal
             if (v == null) "Shows after a few drives" else if (near) null else d.why?.takeIf { it != "This trip" }?.let { if (it.startsWith("At ")) "Because it's ${it.drop(3)}" else "Because of ${it.replaceFirstChar(Char::lowercase)}" } ?: "Because of how you're driving")
         meter(c, meter())
         val (n, gain) = slower(d)
-        facts(c, Fact(if (d.toHome) "Battery when you get home" else "Battery if you turn back", whole(d.backSoc), "%", (d.backSoc ?: 99.0) < 20, if (d.backSoc == null) "Shows while you drive" else if (d.toHome) "If you head home from here" else "Once you're back where you set off"),
+        facts(c, d.there?.let { Fact(it.name, whole(it.pct), "%", it.low, it.note) } ?: Fact(if (d.toHome) "Battery when you get home" else "Battery if you turn back", whole(d.backSoc), "%", (d.backSoc ?: 99.0) < 20, if (d.backSoc == null) "Shows while you drive" else if (d.toHome) "If you head home from here" else "Once you're back where you set off"),
             Fact(if (wide) n else "range $n".replace("range If", "if").replace("range At", "at"), signed(gain), Units.dU, note = "Extra range on this charge"),
             Fact(if (wide) "Range the climate uses" else "climate uses each hour", d.climateKm?.let { whole(Units.d(it)) } ?: "–", Units.dU, note = if (d.climateKm == null) "Shows after you stop for a while" else "Each hour, with the electronics"))
     }

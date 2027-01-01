@@ -267,7 +267,7 @@ fun SetupScreen(go: (Page) -> Unit = {}) = Screen {
     val ctx = LocalContext.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Blue, .2f)).clickable(role = Role.Button) { go(Page.CARS) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
         CarStill(Modifier.size(56.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("${Cars.now.make} ${Cars.now.title}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("${f(Cars.now.kwh)} kWh battery. Tap to change car") }
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) { Text("${Cars.now.make} ${Cars.now.title}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Note("${f(Cars.now.kwh)} kWh battery. Tap to change car or colour") }
         Ico(Icons24.GO, Soft, 20.dp)
     }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(lit(Amber, .2f)).clickable(role = Role.Button) { go(Page.CARE) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
